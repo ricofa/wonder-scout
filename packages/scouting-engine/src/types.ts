@@ -1,0 +1,174 @@
+/**
+ * Domain types for the deterministic scouting engine (TDD §4.1, §4.2; prompt 11).
+ *
+ * The engine is pure: it receives already-loaded player records and a query, and returns a result.
+ * It never reads the database, the network, or the clock.
+ */
+
+export const ENGINE_VERSION = '0.1.0';
+
+/** Only synthetic fixtures are accepted in this milestone. Real-player input needs a new contract version. */
+export const ENGINE_PROVENANCE = 'synthetic-fixture' as const;
+export type EngineProvenance = typeof ENGINE_PROVENANCE;
+
+export type SeasonCode = '2025-26' | '2026-27';
+export type SourceId = 'openplay' | 'fpl';
+export type RoleDirection = 'higher' | 'lower';
+export type MetricKind = 'count' | 'rate';
+
+/** Date of birth as delivered by a source. Only `verified` may drive eligibility (TDD §3.5, data contracts). */
+export type DobRecord =
+  | { status: 'verified'; isoDate: string; sourceRecordId: string }
+  | { status: 'unverified_source_value'; isoDate: string; sourceRecordId: string }
+  | { status: 'missing'; sourceRecordId: null }
+  | { status: 'invalid'; rawValue: string; sourceRecordId: string };
+
+/**
+ * One metric value. `value: null` means "not observed" and is never treated as zero.
+ * `source` must match the player's minutes source (no cross-source arithmetic).
+ */
+export interface MetricInput {
+  value: number | null;
+  source: SourceId;
+  sourceRecordId: string;
+}
+
+export interface PlayerRecord {
+  readonly provenance: EngineProvenance;
+  /** Canonical, stable player identifier. Ties in ranking are broken by this value. */
+  playerId: string;
+  season: SeasonCode;
+  /** Modal position label, e.g. AMC. A position label is not a tactical role. */
+  position: string;
+  source: SourceId;
+  minutes: { value: number | null; sourceRecordId: string };
+  dob: DobRecord;
+  metrics: Readonly<Record<string, MetricInput>>;
+}
+
+export interface MetricRequirement {
+  key: string;
+  kind: MetricKind;
+  direction: RoleDirection;
+  /** Weight in the fit score. All weights of a role must sum to 1.0. */
+  weight: number;
+}
+
+export type RoleStatus = 'provisional' | 'disabled';
+
+export interface RoleDefinition {
+  id: string;
+  /** Version of the role configuration. Included in every output so results stay reproducible. */
+  version: string;
+  label: string;
+  /** `disabled` roles return `role_not_supported` and never score. */
+  status: RoleStatus;
+  allowedPositions: readonly string[];
+  supportedSeasons: readonly SeasonCode[];
+  requiredMetrics: readonly MetricRequirement[];
+  minimumMinutes: number;
+  minimumPeerCount: number;
+}
+
+export interface ScoutingQuery {
+  season: SeasonCode;
+  roleId: string;
+  /** ISO date (YYYY-MM-DD). Age is computed at this date. Supplied by the caller, never the wall clock. */
+  evaluationDate: string;
+  /** Inclusive bounds. Engine bounds: 16..25 (TDD §4.1). */
+  ageMin: number;
+  ageMax: number;
+  /** Can raise the role minimum but never lower it. */
+  minMinutes?: number;
+  limit: 3 | 4 | 5;
+}
+
+export type ExclusionCode = 'age_out_of_range' | 'below_minimum_minutes';
+
+export type AbstentionCode =
+  | 'dob_unverified'
+  | 'dob_invalid'
+  | 'invalid_minutes'
+  | 'missing_metric'
+  | 'invalid_metric_value'
+  | 'source_mismatch'
+  | 'peer_pool_below_minimum';
+
+export type RunOutcome = 'recommended' | 'insufficient_evidence' | 'role_not_supported';
+
+export type RunAbstention =
+  | { outcome: 'role_not_supported'; code: 'role_not_registered' | 'role_disabled' | 'season_not_supported_for_role' }
+  | { outcome: 'insufficient_evidence'; code: 'no_scoreable_candidates' };
+
+/** Per-player record that the player was eligible-in-scope but could not be scored. Never a fabricated score. */
+export interface PlayerAbstention {
+  playerId: string;
+  outcome: 'insufficient_evidence';
+  code: AbstentionCode;
+  metricKey: string | null;
+  detail: string;
+}
+
+/** Per-player record that the player was excluded by a brief filter (age or minutes). */
+export interface PlayerExclusion {
+  playerId: string;
+  code: ExclusionCode;
+}
+
+export interface EvidenceRef {
+  type: 'player_stat';
+  playerId: string;
+  season: SeasonCode;
+  position: string;
+  metricKey: string;
+  normalization: 'per90' | 'rate_passthrough';
+  /** Source value exactly as delivered. */
+  rawValue: number;
+  /** Per-90 for counts, unchanged for rates. */
+  normalizedValue: number;
+  sourceRecordId: string;
+  minutesSourceRecordId: string;
+  minutesPlayed: number;
+  direction: RoleDirection;
+  /** Mid-rank percentile in [0, 100], rounded to 2 decimals. */
+  percentile: number;
+  /** Number of comparable peers that backed this percentile (always >= the role's floor). */
+  peerCount: number;
+}
+
+export interface ScoredCandidate {
+  rank: number;
+  playerId: string;
+  position: string;
+  minutesPlayed: number;
+  age: number;
+  /** Weighted mean of metric percentiles, 0..100, rounded to 2 decimals. */
+  fitScore: number;
+  evidence: EvidenceRef[];
+}
+
+export interface PeerPoolSummary {
+  position: string;
+  source: SourceId;
+  metricKey: string;
+  comparableCount: number;
+}
+
+export interface ScoutingRunOutput {
+  engineVersion: string;
+  provenance: EngineProvenance;
+  roleId: string;
+  roleVersion: string | null;
+  season: SeasonCode;
+  evaluationDate: string;
+  outcome: RunOutcome;
+  runAbstention: RunAbstention | null;
+  scoredCandidateCount: number;
+  /** Top `limit` scored candidates. Never padded. */
+  candidates: ScoredCandidate[];
+  abstentions: PlayerAbstention[];
+  exclusions: PlayerExclusion[];
+  peerPools: PeerPoolSummary[];
+  /** SHA-256 over the canonical JSON of query, role definition and player records. */
+  inputFingerprint: string;
+}
