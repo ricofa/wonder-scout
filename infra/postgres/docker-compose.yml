@@ -1,0 +1,30 @@
+# Local PostgreSQL for WonderScout AI data foundation (TDD §3.4, prompt 10).
+# Data persists in the named volume `wonderscout-postgres_pg_data`; never run `docker compose down -v`
+# or `docker volume rm` on it without a backup. See infra/postgres/README.md.
+#
+# Verified: `docker compose config` and `docker compose up -d` reach healthy (postgres:18, Docker 28.3.3).
+name: wonderscout-postgres
+
+services:
+  postgres:
+    # Major version pinned to 18. Add a digest pin once the image is verified locally.
+    image: postgres:18
+    restart: unless-stopped
+    ports:
+      # Loopback only. Host port 5433 avoids clashing with a PostgreSQL already on 5432.
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_USER: wonderscout
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/postgres/.env}
+      POSTGRES_DB: wonderscout_dev
+    volumes:
+      - pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wonderscout -d wonderscout_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  pg_data:
