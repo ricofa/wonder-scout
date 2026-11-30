@@ -1,0 +1,111 @@
+import { and, eq, sql } from 'drizzle-orm';
+import type { Db } from '../client.js';
+import { dataSnapshots, playerSeasonStats, sourceRecords } from '../schema/index.js';
+import { one, required } from './util.js';
+
+export type DataSnapshot = typeof dataSnapshots.$inferSelect;
+export type SourceRecord = typeof sourceRecords.$inferSelect;
+export type PlayerSeasonStat = typeof playerSeasonStats.$inferSelect;
+
+export const snapshotTransitions: Record<DataSnapshot['status'], readonly DataSnapshot['status'][]> = {
+  staging: ['validated', 'rejected'],
+  validated: ['active', 'rejected'],
+  active: [],
+  rejected: [],
+};
+
+/**
+ * Creates a snapshot in `staging`. Idempotent by (source, season, checksum, import_version): an identical
+ * re-import returns the existing row and creates nothing new (TDD §3.2).
+ */
+export async function createSnapshotIdempotent(
+  db: Db,
+  input: typeof dataSnapshots.$inferInsert,
+): Promise<{ snapshot: DataSnapshot; created: boolean }> {
+  const inserted = await db
+    .insert(dataSnapshots)
+    .values(input)
+    .onConflictDoNothing({
+      target: [dataSnapshots.sourceId, dataSnapshots.seasonId, dataSnapshots.sourceChecksum, dataSnapshots.importVersion],
+    })
+    .returning();
+  const created = inserted[0];
+  if (created) return { snapshot: created, created: true };
+
+  const [existing] = await db
+    .select()
+    .from(dataSnapshots)
+    .where(
+      and(
+        eq(dataSnapshots.sourceId, input.sourceId),
+        eq(dataSnapshots.seasonId, input.seasonId),
+        eq(dataSnapshots.sourceChecksum, input.sourceChecksum),
+        eq(dataSnapshots.importVersion, input.importVersion),
+      ),
+    )
+    .limit(1);
+  return { snapshot: required(existing, 'snapshot conflict target'), created: false };
+}
+
+/**
+ * Moves a snapshot along staging -> validated -> active (or rejected). The state machine is checked here
+ * and the DB trigger forbids changing an active snapshot afterwards.
+ */
+export async function transitionSnapshot(
+  db: Db,
+  input: { snapshotId: string; to: DataSnapshot['status']; coverageReportHash?: string },
+): Promise<DataSnapshot> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(dataSnapshots)
+      .where(eq(dataSnapshots.id, input.snapshotId))
+      .for('update')
+      .limit(1);
+    const snapshot = required(current, `snapshot ${input.snapshotId}`);
+    if (!snapshotTransitions[snapshot.status].includes(input.to)) {
+      throw new Error(`illegal snapshot transition ${snapshot.status} -> ${input.to}`);
+    }
+    return one(
+      await tx
+        .update(dataSnapshots)
+        .set({
+          status: input.to,
+          coverageReportHash: input.coverageReportHash ?? snapshot.coverageReportHash,
+          activatedAt: input.to === 'active' ? new Date() : snapshot.activatedAt,
+        })
+        .where(eq(dataSnapshots.id, input.snapshotId))
+        .returning(),
+      'transitionSnapshot',
+    );
+  });
+}
+
+export async function addSourceRecords(db: Db, rows: (typeof sourceRecords.$inferInsert)[]): Promise<SourceRecord[]> {
+  if (rows.length === 0) return [];
+  return db.insert(sourceRecords).values(rows).returning();
+}
+
+export async function addPlayerSeasonStats(
+  db: Db,
+  rows: (typeof playerSeasonStats.$inferInsert)[],
+): Promise<PlayerSeasonStat[]> {
+  if (rows.length === 0) return [];
+  return db.insert(playerSeasonStats).values(rows).returning();
+}
+
+export async function listSnapshotScope(db: Db, input: { seasonId: string; snapshotId: string }) {
+  return db
+    .select()
+    .from(playerSeasonStats)
+    .where(and(eq(playerSeasonStats.seasonId, input.seasonId), eq(playerSeasonStats.snapshotId, input.snapshotId)));
+}
+
+/** Counts stat rows for a snapshot. Used by integrity tests to prove a snapshot is not mixed with another. */
+export async function countSnapshotRows(db: Db, snapshotId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(playerSeasonStats)
+    .where(eq(playerSeasonStats.snapshotId, snapshotId));
+  return row?.n ?? 0;
+}

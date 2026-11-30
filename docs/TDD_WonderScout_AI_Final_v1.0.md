@@ -1,6 +1,6 @@
 # WonderScout AI — Technical Design Document (TDD)
 
-> **Document:** TDD Final v1.0 — APPROVED TECHNICAL BASELINE  
+> **Document:** TDD Final v1.1 — APPROVED TECHNICAL BASELINE (revised from v1.0; see change record)  
 > **Product:** WonderScout AI — Premier League Edition  
 > **Owner / Product approver:** Rico Fajar Afandi  
 > **Technical design date:** 24 November 2026  
@@ -785,6 +785,15 @@ The **normal case category does not imply all four FPL position groups have vali
 
 **Evals implementation:** `@anvia/core/evals` (`defineEvalSuite`, metrics, `runEvalSuite`/CLI), with separate pure-unit golden tests. Pin fixture/source, prompt, scoring, tool and KB versions for reproducibility. Do not use a standalone LLM judge to decide numeric correctness.
 
+### 10.3.1 LLM judge policy
+
+- **Scope.** An LLM judge may assess only non-numeric qualitative properties, primarily whether qualitative claims are supported by retrieved evidence. Numeric correctness, evidence references, eligibility, abstention status, tool calls and RAG recall are deterministic and are never decided by an LLM judge.
+- **Independence.** The judge model must differ from the agent model. Its exact version is pinned in the eval configuration and recorded with every run.
+- **Calibration.** Before a judge gates any release, it is calibrated against 20 human-labeled samples and the agreement is recorded. An uncalibrated judge is reported as diagnostic only.
+- **Aggregation.** When more than one judge is used, the combination rule is fixed in an ADR before calibration and is not changed after results are seen.
+- **Validity.** A judgment that is `invalid` (provider error, malformed reply, timeout) counts as a failure in gates and is reported separately from `fail`.
+- **Variance.** LLM-judge scores are reported over repeated runs (mean and range), not from a single run.
+
 ### 10.4 Anvia Lens traces
 
 - Use `@anvia/lens` with **safe capture** by default; connect Pipeline and Agent with the same `primaryTrace` name.
@@ -979,9 +988,15 @@ Technical alternatives that **do not** alter approved outcomes (e.g., choosing a
 
 ## Final document status
 
-**TDD Final v1.0 — approved technical baseline, 24 November 2026.** The owner explicitly approved the three review changes incorporated here: **(1) early M1 data feasibility, (2) blocking M1 Anvia compatibility spike, (3) separate `runStatus` / `scouting_outcome` contracts**. The approved PRD v1.1 and Gate A authorization remain unchanged.
+**TDD Final v1.0 — approved technical baseline, 24 November 2026; revised in v1.1 to add §10.3.1 (LLM judge policy).** The owner explicitly approved the three review changes incorporated here: **(1) early M1 data feasibility, (2) blocking M1 Anvia compatibility spike, (3) separate `runStatus` / `scouting_outcome` contracts**. The approved PRD v1.1 and Gate A authorization remain unchanged.
 
 **Implementation readiness is conditional:** Technical design approval **does not mean any compatibility spike has passed**. All spike results are initially `PENDING`, and the entire product remains synthetic-only until relevant real-data permission and readiness gates pass. **No source files, model integrations, real-player scores, public authentication provider, or production deployment are represented here as implemented or verified.**
+
+### v1.1 change record
+
+| Change | Sections updated | Acceptance evidence during development |
+|---|---|---|
+| Explicit LLM judge policy: scope limited to non-numeric qualitative claims; judge independent from agent and version-pinned; calibration against 20 human-labeled samples; aggregation fixed by ADR; `invalid` judgments counted as failures | §10.3.1 (new) | Calibration record and ADR for judge and aggregation rule before any LLM-judge gate is enforced |
 
 ### v1.0 change record
 

@@ -2,6 +2,8 @@ packages:
   - apps/*
   - packages/*
   - spikes/*
+  # Standalone npm spike with its own package-lock.json (DuckDB); not part of the monorepo lockfile.
+  - '!spikes/data-feasibility'
 
 # Exact versions only; lockfile is the source of truth (TDD §2.1 version policy).
 savePrefix: ''
@@ -11,5 +13,6 @@ engineStrict: true
 minimumReleaseAge: 20160
 
 allowBuilds:
+  esbuild: true
   onnxruntime-node: true
   protobufjs: true
