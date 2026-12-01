@@ -1,0 +1,1 @@
+ALTER TABLE "scouting_candidates" ALTER COLUMN "fit_score" SET DATA TYPE numeric(5, 2);

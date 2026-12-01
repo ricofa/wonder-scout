@@ -1,0 +1,3 @@
+# Raw third-party data: never commit (see docs/spikes/data-feasibility-report.md)
+*
+!.gitignore

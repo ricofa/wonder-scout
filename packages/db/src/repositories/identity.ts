@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../client.js';
 import { dataSources, playerExternalIds, players, seasons, teams, users } from '../schema/index.js';
 import { one } from './util.js';
@@ -155,4 +155,30 @@ export async function findPlayerByExternalId(
     )
     .limit(1);
   return row?.player;
+}
+
+export async function findSeasonById(db: Db, id: string): Promise<Season | undefined> {
+  const [row] = await db.select().from(seasons).where(eq(seasons.id, id)).limit(1);
+  return row;
+}
+
+export async function findSeasonByCode(db: Db, code: string): Promise<Season | undefined> {
+  const [row] = await db.select().from(seasons).where(eq(seasons.code, code)).limit(1);
+  return row;
+}
+
+export async function findDataSourceById(db: Db, id: string): Promise<DataSource | undefined> {
+  const [row] = await db.select().from(dataSources).where(eq(dataSources.id, id)).limit(1);
+  return row;
+}
+
+/** Players by id, in one query. Missing ids are simply absent from the result. */
+export async function listPlayersByIds(db: Db, ids: readonly string[]): Promise<Player[]> {
+  if (ids.length === 0) return [];
+  return db.select().from(players).where(inArray(players.id, [...ids]));
+}
+
+export async function findUserById(db: Db, id: string): Promise<User | undefined> {
+  const [row] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  return row;
 }

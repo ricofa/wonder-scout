@@ -1,0 +1,274 @@
+import type { DobRecord, MetricInput, PlayerRecord, SeasonCode } from '@wonderscout/scouting-engine';
+import {
+  ENGINE_SOURCE,
+  MINUTES_METRIC_KEY,
+  POSITION_ROW_KEY_PATTERN,
+  SYNTHETIC_NAMESPACE,
+  isSeasonCode,
+} from './constants.js';
+import { ScoutingServiceError } from './errors.js';
+
+/**
+ * Pure mapping from stored snapshot rows to engine input. No database access, no clock, no randomness.
+ *
+ * Provenance rules:
+ * - Minutes take their source record from the `minutes` observation, and must equal the stat row's minutes.
+ * - A metric value must cite exactly one source record. A null metric carries its null reason and no record.
+ * - Position comes from the position source record of the player-season (a stored text value, not a tactical role).
+ * - A verified DOB is passed with its evidence reference (`players.dob_source_ref`). Any other DOB status carries no
+ *   date, so the engine abstains on it and never infers an age.
+ */
+
+export type DobVerification = 'verified' | 'unverified_source_value' | 'missing' | 'invalid';
+
+export interface StatRowInput {
+  playerId: string;
+  minutes: number;
+  positionGroup: string | null;
+}
+
+export interface PlayerInput {
+  id: string;
+  birthDate: string | null;
+  dobVerificationStatus: DobVerification;
+  dobSourceRef: string | null;
+}
+
+export interface ObservationInput {
+  playerId: string;
+  metricKey: string;
+  sourceNamespace: string;
+  metricDefinitionId: string;
+  metricVersion: number;
+  unit: string;
+  formula: string;
+  calculationVersion: string;
+  value: number | null;
+  nullReason: string | null;
+  sourceRecordIds: readonly string[];
+}
+
+export interface PositionRecordInput {
+  /** Id of the source record row. */
+  id: string;
+  sourceRowKey: string;
+  rawValue: string | null;
+}
+
+export interface SnapshotInputs {
+  snapshotId: string;
+  seasonCode: string;
+  /** Ids of every source record that belongs to this snapshot. Any citation outside this set is refused. */
+  snapshotSourceRecordIds: readonly string[];
+  statRows: readonly StatRowInput[];
+  players: readonly PlayerInput[];
+  observations: readonly ObservationInput[];
+  positionRecords: readonly PositionRecordInput[];
+}
+
+/** Audit trail for one mapped player: which stored records each engine input came from. */
+export interface PlayerProvenance {
+  positionSourceRecordId: string;
+  minutesSourceRecordId: string;
+  /** Reviewed evidence reference of a verified DOB, or null when the DOB is not verified. */
+  dobEvidenceRef: string | null;
+}
+
+export interface MetricDefinitionRef {
+  metricDefinitionId: string;
+  metricKey: string;
+  metricVersion: number;
+  unit: string;
+  formula: string;
+  calculationVersion: string;
+}
+
+export interface MappedSnapshot {
+  players: PlayerRecord[];
+  provenanceByPlayer: ReadonlyMap<string, PlayerProvenance>;
+  metricDefinitions: MetricDefinitionRef[];
+}
+
+export function mapSnapshotToPlayerRecords(input: SnapshotInputs): MappedSnapshot {
+  assertCitationsStayInSnapshot(input);
+  if (!isSeasonCode(input.seasonCode)) {
+    fail(`season ${input.seasonCode} is not a season the engine supports`);
+  }
+  const season: SeasonCode = input.seasonCode;
+
+  const statByPlayer = new Map<string, StatRowInput>();
+  for (const row of input.statRows) {
+    if (statByPlayer.has(row.playerId)) fail(`duplicate stat row for player ${row.playerId}`);
+    if (!Number.isInteger(row.minutes) || row.minutes < 0) {
+      fail(`player ${row.playerId} has minutes that are not a non-negative integer`);
+    }
+    statByPlayer.set(row.playerId, row);
+  }
+
+  const playerById = new Map<string, PlayerInput>();
+  for (const player of input.players) playerById.set(player.id, player);
+
+  const observationsByPlayer = new Map<string, Map<string, ObservationInput>>();
+  for (const observation of input.observations) {
+    // Real-data blocking at the metric level: a definition outside the synthetic namespace is refused outright.
+    if (observation.sourceNamespace !== SYNTHETIC_NAMESPACE) {
+      throw new ScoutingServiceError(
+        'real_data_blocked',
+        `metric ${observation.metricKey} belongs to namespace "${observation.sourceNamespace}"; only "${SYNTHETIC_NAMESPACE}" is accepted`,
+      );
+    }
+    if (!statByPlayer.has(observation.playerId)) {
+      fail(`observation ${observation.metricKey} references player ${observation.playerId} with no stat row in this snapshot`);
+    }
+    const perPlayer = observationsByPlayer.get(observation.playerId) ?? new Map<string, ObservationInput>();
+    if (perPlayer.has(observation.metricKey)) {
+      fail(`duplicate observation ${observation.metricKey} for player ${observation.playerId}`);
+    }
+    perPlayer.set(observation.metricKey, observation);
+    observationsByPlayer.set(observation.playerId, perPlayer);
+  }
+
+  const positionByPlayer = new Map<string, { code: string; sourceRecordId: string }>();
+  for (const record of input.positionRecords) {
+    const match = POSITION_ROW_KEY_PATTERN.exec(record.sourceRowKey);
+    const playerId = match?.groups?.['playerId'];
+    const recordSeason = match?.groups?.['season'];
+    if (!playerId || !recordSeason) fail(`position record ${record.id} has an unexpected row key`);
+    if (recordSeason !== season) fail(`position record for ${recordSeason} found in a ${season} snapshot`);
+    if (!statByPlayer.has(playerId)) fail(`position record for player ${playerId} with no stat row in this snapshot`);
+    if (positionByPlayer.has(playerId)) fail(`duplicate position record for player ${playerId}`);
+    const code = record.rawValue?.trim() ?? '';
+    if (code === '') fail(`position record for player ${playerId} has no position code`);
+    positionByPlayer.set(playerId, { code, sourceRecordId: record.id });
+  }
+
+  const players: PlayerRecord[] = [];
+  const provenanceByPlayer = new Map<string, PlayerProvenance>();
+  const definitions = new Map<string, MetricDefinitionRef>();
+
+  for (const playerId of [...statByPlayer.keys()].sort()) {
+    const stat = statByPlayer.get(playerId);
+    if (!stat) fail(`unreachable: stat row for ${playerId} vanished`);
+    const player = playerById.get(playerId);
+    if (!player) fail(`player ${playerId} has a stat row but no player record`);
+    const observed = observationsByPlayer.get(playerId) ?? new Map<string, ObservationInput>();
+
+    const minutesObservation = observed.get(MINUTES_METRIC_KEY);
+    if (!minutesObservation) fail(`player ${playerId} has no minutes observation`);
+    if (minutesObservation.value === null) fail(`player ${playerId} has unobserved minutes; a stat row requires minutes`);
+    if (minutesObservation.value !== stat.minutes) {
+      fail(`player ${playerId}: minutes observation ${minutesObservation.value} differs from stat row ${stat.minutes}`);
+    }
+    const minutesSourceRecordId = singleSourceRecord(minutesObservation, playerId);
+
+    const position = positionByPlayer.get(playerId);
+    if (!position) fail(`player ${playerId} has no position record in this snapshot`);
+
+    const metrics: Record<string, MetricInput> = {};
+    for (const [metricKey, observation] of observed) {
+      recordDefinition(definitions, observation);
+      if (metricKey === MINUTES_METRIC_KEY) continue;
+      metrics[metricKey] = metricInputFor(observation);
+    }
+
+    players.push({
+      provenance: 'synthetic-fixture',
+      playerId,
+      season,
+      position: position.code,
+      source: ENGINE_SOURCE,
+      minutes: { value: stat.minutes, sourceRecordId: minutesSourceRecordId },
+      dob: dobFor(player),
+      metrics,
+    });
+    provenanceByPlayer.set(playerId, {
+      positionSourceRecordId: position.sourceRecordId,
+      minutesSourceRecordId,
+      dobEvidenceRef: player.dobVerificationStatus === 'verified' ? player.dobSourceRef : null,
+    });
+  }
+
+  return {
+    players,
+    provenanceByPlayer,
+    metricDefinitions: [...definitions.values()].sort((a, b) => a.metricKey.localeCompare(b.metricKey)),
+  };
+}
+
+function metricInputFor(observation: ObservationInput): MetricInput {
+  if (observation.value === null) {
+    if (observation.sourceRecordIds.length > 0) {
+      fail(`metric ${observation.metricKey} is unobserved but cites source records`);
+    }
+    if (!observation.nullReason) fail(`metric ${observation.metricKey} is unobserved without a null reason`);
+    return { value: null, source: ENGINE_SOURCE, sourceRecordId: null, nullReason: observation.nullReason };
+  }
+  return {
+    value: observation.value,
+    source: ENGINE_SOURCE,
+    sourceRecordId: singleSourceRecord(observation, observation.playerId),
+  };
+}
+
+/** The engine cites one record per value. Multi-source metrics are not supported in this milestone. */
+function singleSourceRecord(observation: ObservationInput, playerId: string): string {
+  const [only] = observation.sourceRecordIds;
+  if (observation.sourceRecordIds.length !== 1 || only === undefined) {
+    fail(`player ${playerId}: metric ${observation.metricKey} must cite exactly one source record`);
+  }
+  return only;
+}
+
+function dobFor(player: PlayerInput): DobRecord {
+  switch (player.dobVerificationStatus) {
+    case 'verified': {
+      if (!player.birthDate || !player.dobSourceRef) {
+        fail(`player ${player.id}: verified DOB without a date or evidence reference`);
+      }
+      return { status: 'verified', isoDate: player.birthDate, sourceRecordId: player.dobSourceRef };
+    }
+    case 'unverified_source_value':
+      return { status: 'unverified_source_value', isoDate: null, sourceRecordId: null };
+    case 'missing':
+      return { status: 'missing', sourceRecordId: null };
+    case 'invalid':
+      return { status: 'invalid', rawValue: null, sourceRecordId: null };
+  }
+}
+
+function recordDefinition(definitions: Map<string, MetricDefinitionRef>, observation: ObservationInput): void {
+  const existing = definitions.get(observation.metricDefinitionId);
+  if (existing) return;
+  definitions.set(observation.metricDefinitionId, {
+    metricDefinitionId: observation.metricDefinitionId,
+    metricKey: observation.metricKey,
+    metricVersion: observation.metricVersion,
+    unit: observation.unit,
+    formula: observation.formula,
+    calculationVersion: observation.calculationVersion,
+  });
+}
+
+function fail(message: string): never {
+  throw new ScoutingServiceError('snapshot_inconsistent', message);
+}
+
+/**
+ * Snapshot integrity: every evidence citation (observations and position records) must name a record of this
+ * snapshot. A citation to another snapshot's record means the inputs were mixed, so the run is refused.
+ */
+function assertCitationsStayInSnapshot(input: SnapshotInputs): void {
+  const own = new Set(input.snapshotSourceRecordIds);
+  for (const observation of input.observations) {
+    for (const id of observation.sourceRecordIds) {
+      if (!own.has(id)) {
+        fail(`player ${observation.playerId}: metric ${observation.metricKey} cites record ${id} outside snapshot ${input.snapshotId}`);
+      }
+    }
+  }
+  for (const record of input.positionRecords) {
+    if (!own.has(record.id)) {
+      fail(`position record ${record.id} is outside snapshot ${input.snapshotId}`);
+    }
+  }
+}

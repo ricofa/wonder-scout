@@ -15,6 +15,14 @@ In scope: eligibility (verified DOB, age, season, position, minimum minutes), pe
 
 Out of scope (by spec): OpenPlay/FPL to `source_records` mapping, PostgreSQL/Drizzle/repositories, MCP/RAG/agent/API/frontend.
 
+## Input shape
+
+- `SourceId` is `openplay | fpl | synthetic`. Synthetic fixtures use `synthetic`; the engine itself enforces provenance `synthetic-fixture`.
+- A metric is `{ value: number | null, source, sourceRecordId: string | null, nullReason?: string | null }`.
+  - `value: null` means not observed. Its `nullReason` (when given) is carried into the abstention detail, for example `assists not observed (reason: not_recorded)`. It is never read as zero.
+  - A non-null value with `sourceRecordId: null` is rejected as `invalid_metric_value`: every observed value must cite the source record it came from.
+- A DOB is `verified` (ISO date plus evidence reference), `unverified_source_value` or `invalid` (no date, nullable evidence fields), or `missing`. Only a verified DOB is used for age or peer comparison.
+
 ## Pipeline
 
 1. Validate query (season, evaluation date, age bounds 16..25 with min ≤ max, limit 3..5, minMinutes ≥ 0).
@@ -44,7 +52,7 @@ Out of scope (by spec): OpenPlay/FPL to `source_records` mapping, PostgreSQL/Dri
 
 ## Integration contract
 
-`contract.ts` defines `EngineDataPort` (`loadPlayerRecords({snapshotId, season})`) and `toScoutingEngineResponse(snapshotId, run)`. The contract version is `1.0.0`.
+`contract.ts` defines `EngineDataPort` (`loadPlayerRecords({snapshotId, season})`) and `toScoutingEngineResponse(snapshotId, run)`. The contract version is `1.0.0`. The database layer lives outside this package: `@wonderscout/scouting-service` adapts stored snapshots to `PlayerRecord`. The engine never imports PostgreSQL, Drizzle, or `@wonderscout/db`; `test/architecture.test.ts` enforces this.
 
 ## Commands
 

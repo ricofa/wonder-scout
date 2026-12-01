@@ -1,0 +1,31 @@
+{
+  "name": "@wonderscout/rag",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Versioned tactical methodology knowledge: frontmatter validation, deterministic chunking, retrieval (Qdrant and offline lexical), and source metadata. Never holds player statistics.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "knowledge-base"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "tsc -p tsconfig.build.json && vitest run",
+    "test:live": "tsc -p tsconfig.build.json && vitest run --config vitest.live.config.ts"
+  },
+  "dependencies": {
+    "@anvia/core": "1.18.0",
+    "@anvia/qdrant": "1.2.1",
+    "@anvia/transformers": "1.1.7",
+    "zod": "4.6.7"
+  }
+}

@@ -15,6 +15,34 @@
       "when": 1796022619850,
       "tag": "0001_immutability_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796030459890,
+      "tag": "0002_score_precision",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796109332071,
+      "tag": "0003_scouting_assessments",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796115211817,
+      "tag": "0004_methodology_kb_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796117408294,
+      "tag": "0005_assessment_attempts_leases",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,15 @@
+export { chunkKnowledgeDocument, parseKnowledgeDocument, sha256Hex, type KnowledgeChunk, type KnowledgeFrontmatter, type ParsedKnowledgeDocument } from './chunking.js';
+export { KNOWLEDGE_BASE_DIR, KNOWLEDGE_BASE_VERSION, loadKnowledgeBase, type LoadedKnowledgeBase } from './knowledge-base.js';
+export {
+  RagUnavailableError,
+  chunkMetadata,
+  passageAllowed,
+  rankPassages,
+  type ChunkMetadata,
+  type MethodologyRetriever,
+  type RagPassage,
+  type RagQuery,
+} from './retriever.js';
+export { LexicalMethodologyRetriever, tokenize } from './lexical-retriever.js';
+export { EMBEDDING, METHODOLOGY_COLLECTION, QdrantMethodologyRetriever, type MethodologyStore } from './qdrant-retriever.js';
+export { ingestChunks, type IngestReport } from './ingest.js';

@@ -12,25 +12,32 @@ export const ENGINE_PROVENANCE = 'synthetic-fixture' as const;
 export type EngineProvenance = typeof ENGINE_PROVENANCE;
 
 export type SeasonCode = '2025-26' | '2026-27';
-export type SourceId = 'openplay' | 'fpl';
+/** `synthetic` is the only source family accepted in this milestone (synthetic fixtures). */
+export type SourceId = 'openplay' | 'fpl' | 'synthetic';
 export type RoleDirection = 'higher' | 'lower';
 export type MetricKind = 'count' | 'rate';
 
-/** Date of birth as delivered by a source. Only `verified` may drive eligibility (TDD §3.5, data contracts). */
+/**
+ * Date of birth as delivered by a source. Only `verified` may drive eligibility (TDD §3.5, data contracts).
+ * Non-verified variants carry no usable date; their fields are null when the store holds no value.
+ */
 export type DobRecord =
   | { status: 'verified'; isoDate: string; sourceRecordId: string }
-  | { status: 'unverified_source_value'; isoDate: string; sourceRecordId: string }
+  | { status: 'unverified_source_value'; isoDate: string | null; sourceRecordId: string | null }
   | { status: 'missing'; sourceRecordId: null }
-  | { status: 'invalid'; rawValue: string; sourceRecordId: string };
+  | { status: 'invalid'; rawValue: string | null; sourceRecordId: string | null };
 
 /**
  * One metric value. `value: null` means "not observed" and is never treated as zero.
+ * An observed value must cite its source record; a null value must not. `nullReason` explains why it is null
+ * and is carried into abstention detail and the input fingerprint.
  * `source` must match the player's minutes source (no cross-source arithmetic).
  */
 export interface MetricInput {
   value: number | null;
   source: SourceId;
-  sourceRecordId: string;
+  sourceRecordId: string | null;
+  nullReason?: string | null;
 }
 
 export interface PlayerRecord {

@@ -1,0 +1,9 @@
+{
+  "name": "data-feasibility-openplay-audit",
+  "private": true,
+  "type": "module",
+  "description": "Read-only OpenPlay audit. Reads downloaded parquet from data/raw/openplay via DuckDB.",
+  "dependencies": {
+    "@duckdb/node-api": "2.0.0-r.1"
+  }
+}

@@ -1,44 +1,11 @@
-import type { Message } from '@anvia/core';
 import { EvidenceValidationError } from '../errors.js';
 import type { ScoutingAssessment } from '../schemas.js';
 import { DEMO_TOOL_NAME } from './server.js';
 
-export type ToolInvocation = {
-  toolCallId: string;
-  toolName: string;
-  input: unknown;
-  status: 'ok' | 'error' | 'missing-result';
-  resultText: string;
-};
+/** Tool-call extraction is shared with the production workflow: one implementation, not two. */
+import { extractToolInvocations, type ToolInvocation } from '@wonderscout/scouting-workflow';
 
-/** Tool calls and their genuine results as recorded in the run's message history. */
-export function extractToolInvocations(messages: readonly Message[]): ToolInvocation[] {
-  const calls = new Map<string, ToolInvocation>();
-  for (const message of messages) {
-    if (message.role === 'assistant' && typeof message.content !== 'string') {
-      for (const part of message.content) {
-        if (part.type === 'tool-call') {
-          calls.set(part.toolCallId, { toolCallId: part.toolCallId, toolName: part.toolName, input: part.input, status: 'missing-result', resultText: '' });
-        }
-      }
-    }
-    if (message.role === 'tool') {
-      for (const part of message.content) {
-        if (part.type !== 'tool-result') continue;
-        const call = calls.get(part.toolCallId);
-        if (call === undefined) continue;
-        const out = part.output;
-        call.status = out.type === 'error-text' || out.type === 'error-json' || out.type === 'execution-denied' ? 'error' : 'ok';
-        call.resultText =
-          out.type === 'content' ? out.value.map((p) => (p.type === 'text' ? p.text : '')).join('')
-          : out.type === 'json' || out.type === 'error-json' ? JSON.stringify(out.value)
-          : out.type === 'execution-denied' ? (out.reason ?? '')
-          : out.value;
-      }
-    }
-  }
-  return [...calls.values()];
-}
+export { extractToolInvocations, type ToolInvocation };
 
 type ToolPlayerResult = {
   verificationId: string;

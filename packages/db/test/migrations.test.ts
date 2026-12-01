@@ -12,6 +12,8 @@ const EXPECTED_TABLES = [
   'player_external_ids',
   'player_season_stats',
   'players',
+  'scouting_assessment_attempts',
+  'scouting_assessments',
   'scouting_candidates',
   'scouting_runs',
   'seasons',
@@ -39,10 +41,17 @@ describe('migrations on a clean database', () => {
     expect(names).toEqual(EXPECTED_TABLES);
   });
 
-  it('records both migrations, including the custom immutability migration', async () => {
+  it('records every migration, including the custom immutability migration', async () => {
     const rows = await handle.db.execute<{ count: number }>(sql`
       SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations`);
-    expect(rows.rows[0]?.count).toBe(2);
+    expect(rows.rows[0]?.count).toBe(6);
+  });
+
+  it('adds the nullable methodology knowledge base version to assessments without touching run versions', async () => {
+    const rows = await handle.db.execute<{ column_name: string; is_nullable: string }>(sql`
+      SELECT column_name, is_nullable FROM information_schema.columns
+      WHERE table_name = 'scouting_assessments' AND column_name = 'methodology_kb_version'`);
+    expect(rows.rows).toEqual([{ column_name: 'methodology_kb_version', is_nullable: 'YES' }]);
   });
 
   it('installs the immutability triggers', async () => {

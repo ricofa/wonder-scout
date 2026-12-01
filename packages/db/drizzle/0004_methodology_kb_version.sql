@@ -1,0 +1,1 @@
+ALTER TABLE "scouting_assessments" ADD COLUMN "methodology_kb_version" text;
