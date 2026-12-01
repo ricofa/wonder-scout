@@ -1,0 +1,787 @@
+import { randomUUID } from 'node:crypto';
+import { AgentStructuredOutputError, type CompletionModel, type Message } from '@anvia/core';
+import { SpanStatusCode } from '@opentelemetry/api';
+import {
+  claimAssessmentAttempt,
+  findAssessmentForRun,
+  findRunByIdempotencyKey,
+  finalizeAssessmentAttempt,
+  LeaseLostError,
+  listRunCandidates,
+  recoverOrphanedRuns,
+  releaseAssessmentAttempt,
+  renewAssessmentLease,
+  setAttemptTraceId,
+  type Db,
+  type ScoutingAssessment,
+  type ScoutingAssessmentAttempt,
+} from '@wonderscout/db';
+import { KNOWLEDGE_BASE_VERSION, RagUnavailableError, type MethodologyRetriever, type RagPassage } from '@wonderscout/rag';
+import { ROLE_REGISTRY, type RoleDefinition } from '@wonderscout/scouting-engine';
+import {
+  ENGINE_LEASE_MS,
+  requirePrincipal,
+  runScouting,
+  ScoutingServiceError,
+  type PersistedRun,
+  type ScoutingContext,
+  type ScoutingRequest,
+} from '@wonderscout/scouting-service';
+import { buildAgentPrompt, createScoutingWorkflowAgent } from './agent.js';
+import {
+  AbstentionReasonSchema,
+  VerifiedAssessmentSchema,
+  WorkflowRequestSchema,
+  type AbstentionReason,
+  type AgentAssessment,
+  type VerifiedAssessment,
+  type WorkflowRequest,
+} from './contracts.js';
+import { WorkflowError, type WorkflowErrorCode } from './errors.js';
+import type { McpConnection, McpConnector } from './mcp-connector.js';
+import {
+  MAX_TOOL_CALLS_PER_RUN,
+  AgentRunFailedError,
+  RunTimeoutError,
+  ToolCallLimitExceededError,
+  runAgentWithLimits,
+  type ToolCallRecord,
+} from './runtime.js';
+import { extractToolInvocations } from './tool-evidence.js';
+import { validateAgentAssessment, type EngineCandidate, type MethodologySource } from './validate.js';
+import { setActiveAttributes, traced, type WorkflowTelemetry } from './telemetry.js';
+
+export const DEFAULT_AGENT_TIMEOUT_MS = 120_000;
+/**
+ * Lease on one Agent-phase attempt. Only the owner of a live lease may store an assessment. A lease is renewed by the
+ * heartbeat; if it expires (crash, stall), the next request takes the attempt over and the stale owner is refused.
+ */
+export const DEFAULT_ATTEMPT_LEASE_MS = 30_000;
+/** Heartbeat interval. Well below the lease, so a single late beat does not lose the lease. */
+export const DEFAULT_HEARTBEAT_MS = 10_000;
+/** Model id recorded for assessments that never reached the model. */
+export const NO_MODEL_ID = 'none';
+/** Methodology passages shown to the Agent per run. */
+export const RAG_TOP_K = 5;
+
+export interface ScoutingWorkflowDeps {
+  db: Db;
+  model: CompletionModel;
+  connectMcp: McpConnector;
+  /** Role registry. Defaults to the engine registry; tests may inject variants. */
+  roles?: readonly RoleDefinition[];
+  /** Methodology retrieval (Qdrant in production; lexical offline). Required: the workflow never runs without it. */
+  methodology: MethodologyRetriever;
+  /** Methodology knowledge base version to retrieve from. Defaults to the packaged version. */
+  knowledgeBaseVersion?: string;
+  /** Optional Lens tracing. When absent the workflow runs without spans. */
+  telemetry?: WorkflowTelemetry;
+  timeoutMs?: number;
+  maxTokens?: number;
+  maxTurns?: number;
+  /** Lease on the deterministic engine phase of a keyed run. Tests shorten it to exercise takeover. */
+  engineLeaseMs?: number;
+  /** Lease on one Agent-phase attempt. Tests shorten it to exercise expiry and takeover. */
+  attemptLeaseMs?: number;
+  /** Heartbeat interval that renews the attempt lease while the Agent runs. */
+  heartbeatMs?: number;
+  now?: () => Date;
+}
+
+export interface WorkflowOptions {
+  /** Caller cancellation. Cancelled attempts are released, so the same key can be retried immediately. */
+  signal?: AbortSignal;
+}
+
+export type WorkflowResult = {
+  runId: string;
+  /** Engine outcome. Null when another request is still writing the engine phase, so no outcome is known yet. */
+  engineOutcome: PersistedRun['outcome'] | null;
+  /**
+   * `in_progress`: another request holds the run or the Agent attempt. Nothing was stored by this call and no model
+   * was invoked by it; the caller retries with the same key.
+   */
+  status: 'validated' | 'abstained' | 'in_progress';
+  /** True when a stored assessment was returned instead of running the Agent again. */
+  replayed: boolean;
+  assessment: VerifiedAssessment | null;
+  reasons: AbstentionReason[];
+  modelId: string;
+  toolCallCount: number;
+  /** Methodology KB version the cited passages came from. Separate from the scoring version on the run. */
+  methodologyKbVersion: string | null;
+  /** Attempt number that produced this result within its run; null when no attempt ran in this call. */
+  attemptNumber: number | null;
+  /** Trace id of the workflow span when tracing is enabled; use it to find this attempt in Lens. */
+  traceId: string | null;
+};
+
+/** What the internal steps produce. The trace id is added once, by the public entry point. */
+type WorkflowOutcome = Omit<WorkflowResult, 'traceId'>;
+
+/**
+ * The one agentic workflow: request validation, deterministic scouting, read-only MCP evidence, Agent interpretation,
+ * evidence validation, and persistence. The model never decides ranking, scores, or eligibility. Every result is
+ * stored once per run, either as a validated assessment or as an abstention with stable reason codes, and only by the
+ * owner of the live attempt lease.
+ */
+export async function runScoutingWorkflow(
+  deps: ScoutingWorkflowDeps,
+  ctx: ScoutingContext,
+  input: unknown,
+  options: WorkflowOptions = {},
+): Promise<WorkflowResult> {
+  const tracer = deps.telemetry?.tracer;
+  if (tracer === undefined) return { ...(await runWorkflow(deps, ctx, input, options, null)), traceId: null };
+  return tracer.startActiveSpan('scouting.workflow', async (span) => {
+    try {
+      const { traceId, spanId } = span.spanContext();
+      const result = await runWorkflow(deps, ctx, input, options, { traceId, spanId });
+      span.setAttributes({
+        'workflow.status': result.status,
+        'workflow.replayed': result.replayed,
+        'workflow.reason_codes': result.reasons.map((r) => r.code),
+        'run.id': result.runId,
+      });
+      if (result.engineOutcome !== null) span.setAttribute('workflow.engine_outcome', result.engineOutcome);
+      if (result.attemptNumber !== null) span.setAttribute('workflow.attempt_number', result.attemptNumber);
+      return { ...result, traceId };
+    } catch (error) {
+      // Only the stable code is recorded, never the message, so no request or model text reaches the trace.
+      span.setStatus({ code: SpanStatusCode.ERROR, message: failureCode(error) });
+      throw error;
+    } finally {
+      span.end();
+    }
+  });
+}
+
+/** Ids of the `scouting.workflow` span. The Agent run is parented to it explicitly, so one attempt is one trace. */
+type TraceParent = { traceId: string; spanId: string };
+
+async function runWorkflow(
+  deps: ScoutingWorkflowDeps,
+  ctx: ScoutingContext,
+  input: unknown,
+  options: WorkflowOptions,
+  parent: TraceParent | null,
+): Promise<WorkflowOutcome> {
+  const request = parseRequest(input);
+  const signal = options.signal;
+  const roles = deps.roles ?? ROLE_REGISTRY;
+  throwIfCancelled(signal);
+
+  await guard(() => requirePrincipal(deps.db, ctx));
+
+  // Lease-based recovery, scoped to the acting user: only created runs with no live lease are failed.
+  await recoverOrphanedRuns(deps.db, { userId: ctx.userId, recoveredAt: (deps.now ?? (() => new Date()))() });
+
+  throwIfCancelled(signal);
+  let persisted: PersistedRun;
+  try {
+    persisted = await traced(deps, 'scouting.engine', { 'role.id': request.roleId }, () =>
+      guard(() =>
+        runScouting(deps.db, ctx, toScoutingRequest(request, parent?.traceId ?? null), {
+          roles,
+          leaseMs: deps.engineLeaseMs ?? ENGINE_LEASE_MS,
+        }),
+      ),
+    );
+  } catch (error) {
+    // Another request holds the engine lease. Report the run as in progress; no assessment is attempted.
+    if (error instanceof WorkflowError && error.code === 'in_progress') {
+      const run = await findRunByIdempotencyKey(deps.db, { userId: ctx.userId, idempotencyKey: request.idempotencyKey });
+      if (run === undefined) throw error;
+      setActiveAttributes({ 'run.id': run.id, 'workflow.status': 'in_progress' });
+      return inProgress(run.id, null, null);
+    }
+    throw error;
+  }
+  setActiveAttributes({ 'run.id': persisted.runId, 'run.engine_outcome': persisted.outcome });
+
+  // Fast path: a stored assessment is replayed without claiming anything.
+  const stored = await findAssessmentForRun(deps.db, persisted.runId);
+  if (stored !== undefined) return resultFromStored(persisted, stored, true, null);
+
+  // Single-flight: only one request at a time may run the Agent for this run. Everything below that writes an
+  // assessment runs under this attempt's lease.
+  const ownerToken = randomUUID();
+  const claim = await claimAssessmentAttempt(deps.db, {
+    runId: persisted.runId,
+    ownerToken,
+    leaseMs: deps.attemptLeaseMs ?? DEFAULT_ATTEMPT_LEASE_MS,
+  });
+  if (claim.kind === 'stored') return resultFromStored(persisted, claim.assessment, true, null);
+  if (claim.kind === 'busy') return inProgress(persisted.runId, persisted.outcome, null);
+
+  return runAttempt(deps, persisted, request, claim.attempt, ownerToken, { roles, parent, signal });
+}
+
+/** Everything one attempt needs to write its result: the attempt, its owner token, and its heartbeat lease. */
+interface AttemptWriter {
+  db: Db;
+  attemptId: string;
+  attemptNumber: number;
+  ownerToken: string;
+  lease: HeartbeatLease;
+}
+
+/**
+ * Runs one claimed attempt. The heartbeat renews the lease while the work runs. Any error, timeout, or cancellation
+ * releases the attempt so a retry can claim it at once; a lost lease never releases anything, because the new owner
+ * already holds it. Results are stored only through the owner-checked finalize.
+ */
+async function runAttempt(
+  deps: ScoutingWorkflowDeps,
+  persisted: PersistedRun,
+  request: WorkflowRequest,
+  attempt: ScoutingAssessmentAttempt,
+  ownerToken: string,
+  context: { roles: readonly RoleDefinition[]; parent: TraceParent | null; signal: AbortSignal | undefined },
+): Promise<WorkflowOutcome> {
+  const lease = startHeartbeat(deps.db, {
+    attemptId: attempt.id,
+    ownerToken,
+    leaseMs: deps.attemptLeaseMs ?? DEFAULT_ATTEMPT_LEASE_MS,
+    heartbeatMs: deps.heartbeatMs ?? DEFAULT_HEARTBEAT_MS,
+  });
+  const writer: AttemptWriter = { db: deps.db, attemptId: attempt.id, attemptNumber: attempt.attemptNumber, ownerToken, lease };
+  try {
+    setActiveAttributes({ 'workflow.attempt_number': attempt.attemptNumber, 'workflow.attempt_id': attempt.id });
+    if (context.parent !== null) {
+      await setAttemptTraceId(deps.db, { attemptId: attempt.id, ownerToken, traceId: context.parent.traceId });
+    }
+    return await executeAttempt(deps, writer, persisted, request, context);
+  } catch (error) {
+    await releaseAssessmentAttempt(deps.db, { attemptId: attempt.id, ownerToken }).catch(() => undefined);
+    throw error;
+  } finally {
+    lease.stop();
+  }
+}
+
+async function executeAttempt(
+  deps: ScoutingWorkflowDeps,
+  writer: AttemptWriter,
+  persisted: PersistedRun,
+  request: WorkflowRequest,
+  context: { roles: readonly RoleDefinition[]; parent: TraceParent | null; signal: AbortSignal | undefined },
+): Promise<WorkflowOutcome> {
+  const { roles, parent, signal } = context;
+
+  // Pre-Agent abstentions: deterministic, so no model call.
+  if (persisted.outcome !== 'candidates_found') {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      reasons: [outcomeReason(persisted.outcome)],
+    });
+  }
+
+  const role = roles.find((r) => r.id === request.roleId);
+  const candidates = await listRunCandidates(deps.db, persisted.runId);
+  if (role === undefined || candidates.length === 0) {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      reasons: [{ code: 'missing_data', message: 'the engine returned no candidates to interpret' }],
+    });
+  }
+
+  const roleKeys = new Set(role.requiredMetrics.map((m) => m.key));
+  const engineCandidates: EngineCandidate[] = candidates.map((c) => ({
+    playerId: c.playerId,
+    rank: c.rank,
+    fitScore: c.fitScore,
+    allowedMetricKeys: roleKeys,
+  }));
+
+  throwIfCancelled(signal);
+  if (writer.lease.lost()) return lostLease(writer, persisted);
+  const metricKeys = [...roleKeys].sort();
+  // Methodology is retrieved before the Agent. Retrieval failure throws; the attempt is released, so a retry resumes here.
+  const passages = await traced(deps, 'scouting.retrieval', { 'rag.top_k': RAG_TOP_K, 'rag.role_id': request.roleId }, () =>
+    retrieveMethodology(deps, request, role, metricKeys),
+  );
+  const requestedKbVersion = deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION;
+  setActiveAttributes({
+    'rag.passage_count': passages.length,
+    'rag.chunk_ids': passages.map((p) => p.chunkId),
+    'rag.knowledge_base_version': deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION,
+  });
+  if (passages.length === 0) {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      methodologyKbVersion: requestedKbVersion,
+      reasons: [{ code: 'missing_methodology', message: 'the knowledge base has no active methodology for this role' }],
+    });
+  }
+
+  // Fail closed: every passage must come from the requested knowledge base version. Otherwise the run abstains and
+  // persists no methodology version, because the retrieved knowledge does not match the version we would claim.
+  if (passages.some((p) => p.knowledgeBaseVersion !== requestedKbVersion)) {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      methodologyKbVersion: null,
+      reasons: [{ code: 'methodology_unverified', message: 'retrieved methodology does not match the requested knowledge base version' }],
+    });
+  }
+
+  throwIfCancelled(signal);
+  return assessWithAgent(deps, writer, persisted, request, {
+    engineCandidates,
+    metricKeys,
+    methodology: passages,
+    knowledgeBaseVersion: requestedKbVersion,
+    signal,
+    parent,
+  });
+}
+
+async function retrieveMethodology(
+  deps: ScoutingWorkflowDeps,
+  request: WorkflowRequest,
+  role: RoleDefinition,
+  metricKeys: readonly string[],
+): Promise<RagPassage[]> {
+  try {
+    return await deps.methodology.retrieve({
+      // Role label and engine metric keys describe what to look up. The brief is user text and is only a query term.
+      query: `${role.label}. ${metricKeys.join(' ')}. ${request.brief}`,
+      roleId: request.roleId,
+      season: request.season,
+      knowledgeBaseVersion: deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION,
+      topK: RAG_TOP_K,
+    });
+  } catch (error) {
+    if (error instanceof RagUnavailableError) {
+      throw new WorkflowError('rag_unavailable', 'methodology retrieval is unavailable; retry later');
+    }
+    throw error;
+  }
+}
+
+type AgentStep = {
+  engineCandidates: EngineCandidate[];
+  metricKeys: string[];
+  methodology: RagPassage[];
+  /** The knowledge base version every passage was verified against; persisted with the assessment. */
+  knowledgeBaseVersion: string;
+  signal: AbortSignal | undefined;
+  parent: TraceParent | null;
+};
+
+async function assessWithAgent(
+  deps: ScoutingWorkflowDeps,
+  writer: AttemptWriter,
+  persisted: PersistedRun,
+  request: WorkflowRequest,
+  step: AgentStep,
+): Promise<WorkflowOutcome> {
+  const connection = await connectMcp(deps.connectMcp, step.signal);
+  try {
+    const telemetry = deps.telemetry;
+    const agent = createScoutingWorkflowAgent(deps.model, {
+      mcpServers: connection.servers,
+      ...(deps.maxTokens === undefined ? {} : { maxTokens: deps.maxTokens }),
+      ...(deps.maxTurns === undefined ? {} : { maxTurns: deps.maxTurns }),
+      ...(telemetry === undefined ? {} : { observability: { observers: { lens: telemetry.agentObserver }, primaryTrace: 'lens' } }),
+    });
+    const prompt = buildAgentPrompt({
+      brief: request.brief,
+      snapshotId: request.snapshotId,
+      roleId: request.roleId,
+      metricKeys: step.metricKeys,
+      candidates: step.engineCandidates.map((c) => ({ playerId: c.playerId, rank: c.rank, fitScore: c.fitScore })),
+      methodology: step.methodology.map((p) => ({ chunkId: p.chunkId, documentId: p.documentId, heading: p.heading, text: p.text })),
+    });
+
+    // The Agent stops if the caller cancels OR the lease is lost (a newer owner holds the attempt).
+    const agentSignal = step.signal === undefined ? writer.lease.signal : AbortSignal.any([step.signal, writer.lease.signal]);
+    let run: { outcome: unknown; toolCalls: readonly ToolCallRecord[] };
+    try {
+      run = await runAgentWithLimits(
+        agent,
+        {
+          prompt,
+          ...(step.parent === null ? {} : { trace: { traceId: step.parent.traceId, parentObservationId: step.parent.spanId } }),
+        },
+        {
+          timeoutMs: deps.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS,
+          maxToolCalls: MAX_TOOL_CALLS_PER_RUN,
+          abortSignal: agentSignal,
+        },
+      );
+    } catch (error) {
+      // Awaited so a rejection is observed inside this try, before the finally closes the MCP connection.
+      return await handleAgentFailure(writer, persisted, deps.model.modelId, step.knowledgeBaseVersion, step.signal, error);
+    }
+
+    const outcome = run.outcome as { type: string; output?: AgentAssessment; messages?: Message[] };
+    const toolCallCount = run.toolCalls.filter((c) => c.status === 'allowed').length;
+    if (outcome.type !== 'response' || outcome.output === undefined || outcome.messages === undefined) {
+      return persistAbstention(writer, persisted, {
+        status: 'failed',
+        modelId: deps.model.modelId,
+        toolCallCount,
+        methodologyKbVersion: step.knowledgeBaseVersion,
+        reasons: [{ code: 'agent_output_invalid', message: 'the Agent did not produce a final response' }],
+      });
+    }
+
+    const validation = await traced(deps, 'scouting.validation', {}, async () =>
+      validateAgentAssessment({
+        assessment: outcome.output as AgentAssessment,
+        snapshotId: request.snapshotId,
+        engineCandidates: step.engineCandidates,
+        invocations: extractToolInvocations(outcome.messages ?? []),
+        methodology: step.methodology.map(toMethodologySource),
+      }),
+    );
+    if (!validation.ok) {
+      return persistAbstention(writer, persisted, {
+        status: 'abstained',
+        modelId: deps.model.modelId,
+        toolCallCount,
+        methodologyKbVersion: step.knowledgeBaseVersion,
+        reasons: validation.reasons,
+      });
+    }
+    if (validation.assessment.verdict === 'insufficient_evidence') {
+      return persistAbstention(writer, persisted, {
+        status: 'abstained',
+        modelId: deps.model.modelId,
+        toolCallCount,
+        methodologyKbVersion: step.knowledgeBaseVersion,
+        reasons: [{ code: 'insufficient_evidence', message: 'the Agent found no candidate with usable tool evidence' }],
+      });
+    }
+    return persistAssessment(writer, persisted, {
+      status: 'validated',
+      modelId: deps.model.modelId,
+      toolCallCount,
+      methodologyKbVersion: step.knowledgeBaseVersion,
+      assessment: validation.assessment,
+    });
+  } finally {
+    await connection.close().catch(() => undefined);
+  }
+}
+
+function toMethodologySource(p: RagPassage): MethodologySource {
+  return {
+    chunkId: p.chunkId,
+    documentId: p.documentId,
+    documentVersion: p.documentVersion,
+    heading: p.heading,
+    sourceUrls: p.sourceUrls,
+    usageRights: p.usageRights,
+  };
+}
+
+/** Stable failure code for span status: a workflow code, or the error class name. Never the message. */
+function failureCode(error: unknown): string {
+  if (error instanceof WorkflowError) return error.code;
+  return error instanceof Error ? error.name : 'unknown';
+}
+
+/**
+ * Maps an Agent failure to a workflow outcome. Deterministic failures (tool budget exceeded, invalid structured
+ * output) are stored, so they are never silently retried into a different answer. Timeouts, cancellations, and
+ * transport errors throw; the attempt is released, so the caller can retry at once.
+ */
+async function handleAgentFailure(
+  writer: AttemptWriter,
+  persisted: PersistedRun,
+  modelId: string,
+  methodologyKbVersion: string,
+  signal: AbortSignal | undefined,
+  error: unknown,
+): Promise<WorkflowOutcome> {
+  if (signal?.aborted) throw new WorkflowError('cancelled', 'workflow was cancelled while the Agent was running');
+  // The lease was lost (a newer owner holds the attempt): the abort came from us. Store nothing.
+  if (writer.lease.lost()) return lostLease(writer, persisted);
+  if (error instanceof RunTimeoutError) {
+    throw new WorkflowError('agent_timeout', `the Agent did not finish within ${error.timeoutMs} ms`);
+  }
+  if (error instanceof ToolCallLimitExceededError) {
+    return persistAbstention(writer, persisted, {
+      status: 'failed',
+      modelId,
+      toolCallCount: error.limit,
+      methodologyKbVersion,
+      reasons: [{ code: 'tool_call_limit_exceeded', message: error.message }],
+    });
+  }
+  if (error instanceof AgentRunFailedError) {
+    const allowed = error.toolCalls.filter((c) => c.status === 'allowed').length;
+    if (error.cause instanceof AgentStructuredOutputError) {
+      return persistAbstention(writer, persisted, {
+        status: 'failed',
+        modelId,
+        toolCallCount: allowed,
+        methodologyKbVersion,
+        reasons: [{ code: 'agent_output_invalid', message: 'the Agent output did not match the assessment contract' }],
+      });
+    }
+  }
+  throw new WorkflowError('agent_unavailable', 'the Agent could not complete the run; retry later');
+}
+
+/**
+ * Stores a validated assessment under the attempt's owner check. If the lease was lost, nothing is written and the
+ * result is whatever the current owner stored (or in progress).
+ */
+async function persistAssessment(
+  writer: AttemptWriter,
+  persisted: PersistedRun,
+  input: {
+    status: 'validated';
+    modelId: string;
+    toolCallCount: number;
+    methodologyKbVersion: string;
+    assessment: VerifiedAssessment;
+  },
+): Promise<WorkflowOutcome> {
+  setActiveAttributes({
+    'workflow.model_id': input.modelId,
+    'workflow.tool_call_count': input.toolCallCount,
+    'workflow.methodology_chunk_ids': input.assessment.methodologyRefs.map((r) => r.chunkId),
+    'workflow.methodology_ref_count': input.assessment.methodologyRefs.length,
+    'workflow.candidate_count': input.assessment.candidates.length,
+  });
+  return storeFinal(writer, persisted, {
+    status: input.status,
+    modelId: input.modelId,
+    toolCallCount: input.toolCallCount,
+    methodologyKbVersion: input.methodologyKbVersion,
+    assessment: input.assessment,
+    reasons: [],
+  });
+}
+
+async function persistAbstention(
+  writer: AttemptWriter,
+  persisted: PersistedRun,
+  input: {
+    status: 'abstained' | 'failed';
+    modelId: string;
+    toolCallCount: number;
+    /** Null when no methodology was retrieved (or retrieval did not match the requested version). */
+    methodologyKbVersion?: string | null;
+    reasons: AbstentionReason[];
+  },
+): Promise<WorkflowOutcome> {
+  setActiveAttributes({
+    'workflow.model_id': input.modelId,
+    'workflow.tool_call_count': input.toolCallCount,
+    'workflow.reason_codes': input.reasons.map((r) => r.code),
+  });
+  return storeFinal(writer, persisted, {
+    status: input.status,
+    modelId: input.modelId,
+    toolCallCount: input.toolCallCount,
+    methodologyKbVersion: input.methodologyKbVersion ?? null,
+    assessment: null,
+    reasons: input.reasons,
+  });
+}
+
+/** The single write path for every assessment: owner-checked, atomic with completing the attempt. */
+async function storeFinal(
+  writer: AttemptWriter,
+  persisted: PersistedRun,
+  row: {
+    status: 'validated' | 'abstained' | 'failed';
+    modelId: string;
+    toolCallCount: number;
+    methodologyKbVersion: string | null;
+    assessment: VerifiedAssessment | null;
+    reasons: AbstentionReason[];
+  },
+): Promise<WorkflowOutcome> {
+  try {
+    const stored = await finalizeAssessmentAttempt(writer.db, {
+      attemptId: writer.attemptId,
+      ownerToken: writer.ownerToken,
+      assessment: { runId: persisted.runId, ...row },
+    });
+    return resultFromStored(persisted, stored, false, writer.attemptNumber);
+  } catch (error) {
+    if (error instanceof LeaseLostError) return lostLease(writer, persisted);
+    throw error;
+  }
+}
+
+/**
+ * The lease was lost to a newer owner. Report that owner's stored result if it exists, otherwise in progress. This
+ * call stores nothing.
+ */
+async function lostLease(writer: AttemptWriter, persisted: PersistedRun): Promise<WorkflowOutcome> {
+  const stored = await findAssessmentForRun(writer.db, persisted.runId);
+  if (stored !== undefined) return resultFromStored(persisted, stored, true, null);
+  return inProgress(persisted.runId, persisted.outcome, writer.attemptNumber);
+}
+
+function inProgress(runId: string, engineOutcome: PersistedRun['outcome'] | null, attemptNumber: number | null): WorkflowOutcome {
+  return {
+    runId,
+    engineOutcome,
+    status: 'in_progress',
+    replayed: false,
+    assessment: null,
+    reasons: [],
+    modelId: NO_MODEL_ID,
+    toolCallCount: 0,
+    methodologyKbVersion: null,
+    attemptNumber,
+  };
+}
+
+function resultFromStored(
+  persisted: PersistedRun,
+  stored: ScoutingAssessment,
+  replayed: boolean,
+  attemptNumber: number | null,
+): WorkflowOutcome {
+  const reasons = AbstentionReasonSchema.array().parse(stored.reasons);
+  const base = {
+    runId: persisted.runId,
+    engineOutcome: persisted.outcome,
+    replayed,
+    reasons,
+    modelId: stored.modelId,
+    toolCallCount: stored.toolCallCount,
+    // Replay returns the version stored with the assessment, never the currently configured one.
+    methodologyKbVersion: stored.methodologyKbVersion,
+    attemptNumber,
+  };
+  if (stored.status === 'validated') {
+    return { ...base, status: 'validated', assessment: VerifiedAssessmentSchema.parse(stored.assessment), reasons: [] };
+  }
+  return { ...base, status: 'abstained', assessment: null };
+}
+
+function outcomeReason(outcome: PersistedRun['outcome']): AbstentionReason {
+  if (outcome === 'role_not_supported') {
+    return { code: 'role_not_supported', message: 'the role is disabled or not supported for this season' };
+  }
+  return { code: 'insufficient_evidence', message: 'the engine found too little comparable data for this role' };
+}
+
+/** Heartbeat for one attempt: renews its lease until stopped. Losing the lease aborts the Agent through `signal`. */
+interface HeartbeatLease {
+  /** Aborted when the lease is lost (the attempt was superseded or released). */
+  readonly signal: AbortSignal;
+  lost(): boolean;
+  stop(): void;
+}
+
+function startHeartbeat(
+  db: Db,
+  input: { attemptId: string; ownerToken: string; leaseMs: number; heartbeatMs: number },
+): HeartbeatLease {
+  const controller = new AbortController();
+  let lost = false;
+  let stopped = false;
+  const timer = setInterval(() => {
+    renewAssessmentLease(db, { attemptId: input.attemptId, ownerToken: input.ownerToken, leaseMs: input.leaseMs }).then(
+      (renewed) => {
+        if (renewed || stopped) return;
+        lost = true;
+        controller.abort(new WorkflowError('cancelled', 'attempt lease was lost to a newer owner'));
+        clearInterval(timer);
+      },
+      // A transient database error is retried on the next beat. The lease only ends if renewals keep failing.
+      () => undefined,
+    );
+  }, input.heartbeatMs);
+  timer.unref();
+  return {
+    signal: controller.signal,
+    lost: () => lost,
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}
+
+async function connectMcp(connector: McpConnector, signal: AbortSignal | undefined): Promise<McpConnection> {
+  const pending = connector();
+  if (signal === undefined) return pending;
+  return new Promise<McpConnection>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new WorkflowError('cancelled', 'workflow was cancelled while starting the MCP producer'));
+      // A connection that finishes after cancellation is closed, never leaked.
+      pending.then((c) => c.close()).catch(() => undefined);
+    };
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      (connection) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(connection);
+      },
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        reject(new WorkflowError('mcp_unavailable', 'the MCP producer could not be started'));
+      },
+    );
+  });
+}
+
+function throwIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new WorkflowError('cancelled', 'workflow was cancelled');
+}
+
+function parseRequest(input: unknown): WorkflowRequest {
+  const parsed = WorkflowRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    // Report field paths only; never echo the rejected values.
+    const fields = parsed.error.issues.map((issue) => issue.path.join('.') || '(root)').join(', ');
+    throw new WorkflowError('request_invalid', `workflow request is invalid: ${fields}`);
+  }
+  return parsed.data;
+}
+
+function toScoutingRequest(request: WorkflowRequest, traceId: string | null): ScoutingRequest {
+  return {
+    snapshotId: request.snapshotId,
+    season: request.season,
+    roleId: request.roleId,
+    evaluationDate: request.evaluationDate,
+    ageMin: request.ageMin,
+    ageMax: request.ageMax,
+    limit: request.limit,
+    idempotencyKey: request.idempotencyKey,
+    ...(request.minMinutes === undefined ? {} : { minMinutes: request.minMinutes }),
+    // Written once, when the run is created. The run keeps the trace of the request that created it; later attempts
+    // record their own trace on the attempt row.
+    ...(traceId === null ? {} : { traceId }),
+  };
+}
+
+const SERVICE_CODE_MAP: Partial<Record<string, WorkflowErrorCode>> = {
+  idempotency_in_progress: 'in_progress',
+  role_config_invalid: 'request_invalid',
+};
+
+/** Passes service errors through with a stable workflow code. Unknown codes are not invented. */
+async function guard<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof ScoutingServiceError) {
+      const code = SERVICE_CODE_MAP[error.code] ?? (error.code as WorkflowErrorCode);
+      throw new WorkflowError(code, error.message);
+    }
+    throw error;
+  }
+}

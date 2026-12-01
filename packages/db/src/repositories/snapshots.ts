@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../client.js';
 import { dataSnapshots, playerSeasonStats, sourceRecords } from '../schema/index.js';
 import { one, required } from './util.js';
@@ -108,4 +108,30 @@ export async function countSnapshotRows(db: Db, snapshotId: string): Promise<num
     .from(playerSeasonStats)
     .where(eq(playerSeasonStats.snapshotId, snapshotId));
   return row?.n ?? 0;
+}
+
+/** Snapshots with a given status, newest activation first (ties broken by id). Read-only. */
+export async function listSnapshotsByStatus(db: Db, status: DataSnapshot['status']): Promise<DataSnapshot[]> {
+  return db
+    .select()
+    .from(dataSnapshots)
+    .where(eq(dataSnapshots.status, status))
+    .orderBy(desc(dataSnapshots.activatedAt), dataSnapshots.id);
+}
+
+export async function findSnapshotById(db: Db, id: string): Promise<DataSnapshot | undefined> {
+  const [row] = await db.select().from(dataSnapshots).where(eq(dataSnapshots.id, id)).limit(1);
+  return row;
+}
+
+/** Source records of one snapshot, optionally restricted to one source file. Read-only. */
+export async function listSourceRecords(
+  db: Db,
+  input: { snapshotId: string; sourceFile?: string },
+): Promise<SourceRecord[]> {
+  const where =
+    input.sourceFile === undefined
+      ? eq(sourceRecords.snapshotId, input.snapshotId)
+      : and(eq(sourceRecords.snapshotId, input.snapshotId), eq(sourceRecords.sourceFile, input.sourceFile));
+  return db.select().from(sourceRecords).where(where);
 }

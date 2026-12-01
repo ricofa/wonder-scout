@@ -25,10 +25,14 @@ export function checkMetric(
   minutesPlayed: number,
 ): MetricCheck {
   if (!input || input.value === null) {
-    return { ok: false, code: 'missing_metric', detail: `${requirement.key} not observed` };
+    const reason = input?.nullReason ? ` (reason: ${input.nullReason})` : '';
+    return { ok: false, code: 'missing_metric', detail: `${requirement.key} not observed${reason}` };
   }
   if (input.source !== playerSource) {
     return { ok: false, code: 'source_mismatch', detail: `${requirement.key} source differs from minutes source` };
+  }
+  if (input.sourceRecordId === null) {
+    return { ok: false, code: 'invalid_metric_value', detail: `${requirement.key} has a value but cites no source record` };
   }
   const raw = input.value;
   if (!Number.isFinite(raw) || raw < 0) {

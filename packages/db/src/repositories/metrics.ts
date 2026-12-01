@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../client.js';
 import { metricDefinitions, metricEvidenceSources, metricObservations } from '../schema/index.js';
 import { one } from './util.js';
@@ -48,4 +48,89 @@ export async function listEvidenceSourceIds(db: Db, metricObservationId: string)
     .from(metricEvidenceSources)
     .where(eq(metricEvidenceSources.metricObservationId, metricObservationId));
   return rows.map((r) => r.id);
+}
+
+/** One stored observation with the definition it was calculated under and the source rows it cites. */
+export interface SnapshotObservation {
+  observationId: string;
+  playerId: string;
+  metricKey: string;
+  sourceNamespace: string;
+  metricDefinitionId: string;
+  metricVersion: number;
+  unit: string;
+  formula: string;
+  calculationVersion: string;
+  value: number | null;
+  nullReason: string | null;
+  sourceRecordIds: string[];
+}
+
+/**
+ * All observations of one snapshot with their definitions and evidence links. Read-only.
+ * Evidence is loaded in a second query so an observation with many sources is never duplicated.
+ */
+export async function listSnapshotObservations(db: Db, snapshotId: string): Promise<SnapshotObservation[]> {
+  const rows = await db
+    .select({
+      observation: metricObservations,
+      definition: metricDefinitions,
+    })
+    .from(metricObservations)
+    .innerJoin(metricDefinitions, eq(metricDefinitions.id, metricObservations.metricDefinitionId))
+    .where(eq(metricObservations.snapshotId, snapshotId));
+  if (rows.length === 0) return [];
+
+  const evidence = await db
+    .select({
+      observationId: metricEvidenceSources.metricObservationId,
+      sourceRecordId: metricEvidenceSources.sourceRecordId,
+    })
+    .from(metricEvidenceSources)
+    .where(
+      inArray(
+        metricEvidenceSources.metricObservationId,
+        rows.map((r) => r.observation.id),
+      ),
+    );
+  const sourcesByObservation = new Map<string, string[]>();
+  for (const link of evidence) {
+    const list = sourcesByObservation.get(link.observationId) ?? [];
+    list.push(link.sourceRecordId);
+    sourcesByObservation.set(link.observationId, list);
+  }
+
+  return rows.map(({ observation, definition }) => ({
+    observationId: observation.id,
+    playerId: observation.playerId,
+    metricKey: definition.metricKey,
+    sourceNamespace: definition.sourceNamespace,
+    metricDefinitionId: definition.id,
+    metricVersion: definition.version,
+    unit: definition.unit,
+    formula: definition.formula,
+    calculationVersion: observation.calculationVersion,
+    value: observation.value,
+    nullReason: observation.nullReason,
+    sourceRecordIds: (sourcesByObservation.get(observation.id) ?? []).sort(),
+  }));
+}
+
+/** Finds one versioned metric definition. Returns undefined when it has not been registered. */
+export async function findMetricDefinition(
+  db: Db,
+  input: { sourceNamespace: string; metricKey: string; version: number },
+): Promise<MetricDefinition | undefined> {
+  const [row] = await db
+    .select()
+    .from(metricDefinitions)
+    .where(
+      and(
+        eq(metricDefinitions.sourceNamespace, input.sourceNamespace),
+        eq(metricDefinitions.metricKey, input.metricKey),
+        eq(metricDefinitions.version, input.version),
+      ),
+    )
+    .limit(1);
+  return row;
 }

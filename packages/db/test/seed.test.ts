@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openDb, testDatabaseUrl } from './helpers.js';
+import { openDb, resetAndMigrate, testDatabaseUrl } from './helpers.js';
 import type { DbHandle } from '../src/client.js';
 import {
   SYNTHETIC_NAMESPACE,
@@ -51,6 +51,8 @@ describe('synthetic seed', () => {
   let afterFirst: Record<string, number>;
 
   beforeAll(async () => {
+    // Other files share this database and leave seeded rows behind; this test needs a clean slate.
+    await resetAndMigrate(testDatabaseUrl());
     handle = openDb(testDatabaseUrl());
     first = await seedSynthetic(handle.db);
     afterFirst = await counts(handle);

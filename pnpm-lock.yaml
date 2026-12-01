@@ -192,6 +192,109 @@ importers:
         specifier: 0.31.11
         version: 0.31.11
 
+  packages/mcp-server:
+    dependencies:
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@wonderscout/db':
+        specifier: workspace:*
+        version: link:../db
+      '@wonderscout/scouting-engine':
+        specifier: workspace:*
+        version: link:../scouting-engine
+      '@wonderscout/scouting-service':
+        specifier: workspace:*
+        version: link:../scouting-service
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@anvia/mcp':
+        specifier: 1.2.7
+        version: 1.2.7(@anvia/core@1.18.0(zod@4.6.7))
+
+  packages/rag:
+    dependencies:
+      '@anvia/core':
+        specifier: 1.18.0
+        version: 1.18.0(zod@4.6.7)
+      '@anvia/qdrant':
+        specifier: 1.2.1
+        version: 1.2.1(@anvia/core@1.18.0(zod@4.6.7))(typescript@7.0.2)
+      '@anvia/transformers':
+        specifier: 1.1.7
+        version: 1.1.7(@anvia/core@1.18.0(zod@4.6.7))(@types/node@24.19.2)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
+  packages/scouting-engine: {}
+
+  packages/scouting-service:
+    dependencies:
+      '@wonderscout/db':
+        specifier: workspace:*
+        version: link:../db
+      '@wonderscout/scouting-engine':
+        specifier: workspace:*
+        version: link:../scouting-engine
+
+  packages/scouting-workflow:
+    dependencies:
+      '@anvia/core':
+        specifier: 1.18.0
+        version: 1.18.0(zod@4.6.7)
+      '@anvia/mcp':
+        specifier: 1.2.7
+        version: 1.2.7(@anvia/core@1.18.0(zod@4.6.7))
+      '@anvia/otel':
+        specifier: 1.3.2
+        version: 1.3.2(@anvia/core@1.18.0(zod@4.6.7))
+      '@opentelemetry/api':
+        specifier: 1.9.1
+        version: 1.9.1
+      '@opentelemetry/exporter-trace-otlp-http':
+        specifier: 0.223.1
+        version: 0.223.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/resources':
+        specifier: 2.12.1
+        version: 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace-base':
+        specifier: 2.12.1
+        version: 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace-node':
+        specifier: 2.12.1
+        version: 2.12.1(@opentelemetry/api@1.9.1)
+      '@wonderscout/db':
+        specifier: workspace:*
+        version: link:../db
+      '@wonderscout/rag':
+        specifier: workspace:*
+        version: link:../rag
+      '@wonderscout/scouting-engine':
+        specifier: workspace:*
+        version: link:../scouting-engine
+      '@wonderscout/scouting-service':
+        specifier: workspace:*
+        version: link:../scouting-service
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@anvia/openai':
+        specifier: 1.3.8
+        version: 1.3.8(@anvia/core@1.18.0(zod@4.6.7))(undici@8.12.4)(ws@8.22.2)(zod@4.6.7)
+      '@anvia/qdrant':
+        specifier: 1.2.1
+        version: 1.2.1(@anvia/core@1.18.0(zod@4.6.7))(typescript@7.0.2)
+      '@anvia/transformers':
+        specifier: 1.1.7
+        version: 1.1.7(@anvia/core@1.18.0(zod@4.6.7))(@types/node@24.19.2)
+      '@wonderscout/mcp-server':
+        specifier: workspace:*
+        version: link:../mcp-server
+
   spikes/anvia-compat:
     dependencies:
       '@anvia/core':
@@ -218,6 +321,15 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
+      '@wonderscout/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@wonderscout/scouting-service':
+        specifier: workspace:*
+        version: link:../../packages/scouting-service
+      '@wonderscout/scouting-workflow':
+        specifier: workspace:*
+        version: link:../../packages/scouting-workflow
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -3585,11 +3697,11 @@ snapshots:
 
   '@opentelemetry/api-logs@0.223.0':
     dependencies:
-      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/api': 1.9.1
 
   '@opentelemetry/api-logs@0.223.1':
     dependencies:
-      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/api': 1.9.1
 
   '@opentelemetry/api@1.10.0': {}
 
