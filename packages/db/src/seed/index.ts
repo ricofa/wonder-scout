@@ -27,6 +27,8 @@ import { eq, and } from 'drizzle-orm';
 import {
   SYNTHETIC_DOB_REF,
   SYNTHETIC_IMPORT_VERSION,
+  SYNTHETIC_POSITION_CODE,
+  SYNTHETIC_POSITION_SOURCE_FILE,
   SYNTHETIC_SEASONS,
   SYNTHETIC_SOURCE,
   SYNTHETIC_TEAMS,
@@ -47,7 +49,12 @@ export interface SeedReport {
 
 export const SYNTHETIC_NAMESPACE = 'synthetic-fixture';
 const DEMO_SUBJECT = 'synthetic-demo-user';
-const DEMO_RUN_KEY = 'synthetic-demo-run-v1';
+/**
+ * Legacy demo run `synthetic-demo-run-v1` (v1 2026-27 snapshot) is kept as history. It is never deleted or recreated,
+ * and this key does not match it, so the seed creates the v2 demo below once and only once.
+ * Current demo run: on the v2 2025-26 snapshot, a season the scoreable advanced-playmaker role supports.
+ */
+const DEMO_RUN_KEY = 'synthetic-demo-run-v2';
 
 const METRICS = [
   { metricKey: 'minutes', unit: 'minutes', formula: 'sum(minutes)', aggregationPolicy: 'sum' },
@@ -56,6 +63,11 @@ const METRICS = [
   { metricKey: 'goals_per90', unit: 'per90', formula: 'goals / minutes * 90', aggregationPolicy: 'derived' },
   { metricKey: 'pass_completion', unit: 'ratio', formula: 'passes_completed / passes_attempted', aggregationPolicy: 'derived' },
   { metricKey: 'tackles', unit: 'count', formula: 'sum(tackles)', aggregationPolicy: 'sum' },
+  // advanced-playmaker (AMC) metrics; v2 snapshots carry them for AMC players only.
+  { metricKey: 'key_passes', unit: 'count', formula: 'sum(key_passes)', aggregationPolicy: 'sum' },
+  { metricKey: 'big_chances_created', unit: 'count', formula: 'sum(big_chances_created)', aggregationPolicy: 'sum' },
+  { metricKey: 'assists', unit: 'count', formula: 'sum(assists)', aggregationPolicy: 'sum' },
+  { metricKey: 'through_balls', unit: 'count', formula: 'sum(through_balls)', aggregationPolicy: 'sum' },
 ] as const;
 
 /**
@@ -141,9 +153,10 @@ export async function seedSynthetic(db: Db): Promise<SeedReport> {
 
     try {
       const seasonStats = fixture.stats.filter((st) => st.seasonCode === s.code);
-      const rows = await addSourceRecords(
-        db,
-        seasonStats.map((st) => ({
+      // One stat record and one position record per player-season. Position rows key on the internal player id,
+      // matching POSITION_ROW_KEY_PATTERN in scouting-service.
+      const rows = await addSourceRecords(db, [
+        ...seasonStats.map((st) => ({
           snapshotId: snapshot.id,
           sourceFile: 'synthetic/stats.json',
           sourceRowKey: `${s.code}:${st.playerKey}`,
@@ -151,7 +164,18 @@ export async function seedSynthetic(db: Db): Promise<SeedReport> {
           referenceLocator: `synthetic/stats.json#${s.code}/${st.playerKey}`,
           rawValue: null,
         })),
-      );
+        ...fixture.players.map((p) => ({
+          snapshotId: snapshot.id,
+          sourceFile: SYNTHETIC_POSITION_SOURCE_FILE,
+          sourceRowKey: `position:${playerIds.get(p.key)!}:${s.code}`,
+          contentChecksum: createHash('sha256')
+            .update(JSON.stringify({ key: p.key, code: p.positionCode, season: s.code }))
+            .digest('hex'),
+          referenceLocator: `synthetic/positions.json#${s.code}/${p.key}`,
+          // The engine position code is read from rawValue (scouting-service loader).
+          rawValue: p.positionCode,
+        })),
+      ]);
       const recordByKey = new Map(rows.map((r) => [r.sourceRowKey, r.id]));
 
       await addPlayerSeasonStats(
@@ -191,6 +215,15 @@ export async function seedSynthetic(db: Db): Promise<SeedReport> {
           st.minutes > 0 ? null : 'insufficient_minutes',
         );
         await observe('pass_completion', st.passesCompleted / st.passesAttempted, null);
+
+        // The AMC metric set is required for the advanced-playmaker role; only AMC players carry it.
+        const player = fixture.players.find((p) => p.key === st.playerKey)!;
+        if (player.positionCode === SYNTHETIC_POSITION_CODE.MID) {
+          await observe('key_passes', st.keyPasses, null);
+          await observe('big_chances_created', st.bigChancesCreated, null);
+          await observe('assists', st.assists, null);
+          await observe('through_balls', st.throughBalls, null);
+        }
       }
 
       await transitionSnapshot(db, { snapshotId: snapshot.id, to: 'validated' });
@@ -203,8 +236,8 @@ export async function seedSynthetic(db: Db): Promise<SeedReport> {
   }
 
   const demoRunCreated = await seedDemoRun(db, {
-    snapshotId: activeSnapshotByCode.get('2026-27')!,
-    seasonId: seasons.get('2026-27')!.id,
+    snapshotId: activeSnapshotByCode.get('2025-26')!,
+    seasonId: seasons.get('2025-26')!.id,
     checksum,
     playerIds,
     fixture,

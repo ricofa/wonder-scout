@@ -4,6 +4,8 @@ import { openDb, resetAndMigrate, testDatabaseUrl } from './helpers.js';
 import type { DbHandle } from '../src/client.js';
 import {
   SYNTHETIC_NAMESPACE,
+  SYNTHETIC_POSITION_SOURCE_FILE,
+  SYNTHETIC_SEASONS,
   SYNTHETIC_SOURCE,
   buildSyntheticFixture,
   fixtureChecksum,
@@ -46,6 +48,18 @@ describe('synthetic seed', () => {
     }
   });
 
+  it('has enough AMC players for the advanced-playmaker peer floor (20)', () => {
+    const fixture = buildSyntheticFixture();
+    expect(fixture.players.filter((p) => p.positionCode === 'AMC').length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('keeps the v1 player keys stable: the first 20 players are SYN-001 to SYN-020', () => {
+    const fixture = buildSyntheticFixture();
+    const keys = fixture.players.slice(0, 20).map((p) => p.key);
+    expect(keys[0]).toBe('SYN-001');
+    expect(keys[19]).toBe('SYN-020');
+  });
+
   let handle: DbHandle;
   let first: Awaited<ReturnType<typeof seedSynthetic>>;
   let afterFirst: Record<string, number>;
@@ -71,11 +85,52 @@ describe('synthetic seed', () => {
   });
 
   it('writes the expected row volume for the fixture', () => {
-    expect(afterFirst.players).toBe(20);
-    expect(afterFirst.stats).toBe(40);
-    expect(afterFirst.source_records).toBe(40);
-    expect(afterFirst.observations).toBe(40 * 6);
+    const fixture = buildSyntheticFixture();
+    const seasons = SYNTHETIC_SEASONS.length;
+    const amc = fixture.players.filter((p) => p.positionCode === 'AMC').length;
+    expect(afterFirst.players).toBe(fixture.players.length);
+    expect(afterFirst.stats).toBe(seasons * fixture.players.length);
+    // One stat record and one position record per player-season.
+    expect(afterFirst.source_records).toBe(seasons * fixture.players.length * 2);
+    // Six base metrics per player-season; four AMC metrics for each AMC player-season.
+    expect(afterFirst.observations).toBe(seasons * (fixture.players.length * 6 + amc * 4));
     expect(afterFirst.watchlist).toBe(1);
+  });
+
+  it('writes a position source record for every player in every snapshot (snapshot completeness)', async () => {
+    const fixture = buildSyntheticFixture();
+    const rows = await handle.db.execute<{ snapshot_id: string; n: number }>(sql`
+      SELECT sr.snapshot_id, count(*)::int AS n FROM source_records sr
+      JOIN data_snapshots ds ON ds.id = sr.snapshot_id
+      WHERE ds.source_id = (SELECT id FROM data_sources WHERE name = ${SYNTHETIC_SOURCE.name})
+        AND sr.source_file = ${SYNTHETIC_POSITION_SOURCE_FILE}
+      GROUP BY sr.snapshot_id`);
+    expect(rows.rows).toHaveLength(SYNTHETIC_SEASONS.length);
+    for (const r of rows.rows) expect(r.n).toBe(fixture.players.length);
+  });
+
+  it('every position record row key matches the scouting-service pattern and cites an existing player', async () => {
+    const rows = await handle.db.execute<{ row_key: string }>(sql`
+      SELECT sr.source_row_key AS row_key FROM source_records sr
+      WHERE sr.source_file = ${SYNTHETIC_POSITION_SOURCE_FILE}`);
+    expect(rows.rows.length).toBeGreaterThan(0);
+    for (const r of rows.rows) {
+      expect(r.row_key).toMatch(/^position:[0-9a-f-]{36}:\d{4}-\d{2}$/);
+      const playerId = r.row_key.split(':')[1];
+      const found = await handle.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM players WHERE id = ${playerId}`);
+      expect(found.rows[0]?.n).toBe(1);
+    }
+  });
+
+  it('creates one demo run on the v2 2025-26 snapshot, the season the scoreable role supports', async () => {
+    expect(first.demoRunCreated).toBe(true);
+    const rows = await handle.db.execute<{ season: string; n: number }>(sql`
+      SELECT se.code AS season, count(*)::int AS n FROM scouting_runs r
+      JOIN data_snapshots ds ON ds.id = r.snapshot_id
+      JOIN seasons se ON se.id = ds.season_id
+      WHERE r.idempotency_key = 'synthetic-demo-run-v2'
+      GROUP BY se.code`);
+    expect(rows.rows).toEqual([{ season: '2025-26', n: 1 }]);
   });
 
   it('is idempotent: re-running adds no rows and reports the snapshots as skipped', async () => {

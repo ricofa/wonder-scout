@@ -1,5 +1,25 @@
 export { runScouting, createSnapshotDataPort, ENGINE_LEASE_MS, type ScoutingOptions, type ScoutingRequest } from './service.js';
-export { listRunsForPrincipal, getRunForPrincipal, type RunSummary, type RunDetail, type CandidateView } from './queries.js';
+export {
+  listRunsForPrincipal,
+  getRunForPrincipal,
+  getRunStatusForPrincipal,
+  getAssessmentForPrincipal,
+  type RunSummary,
+  type RunDetail,
+  type CandidateView,
+  type AssessmentView,
+  type AssessmentState,
+  type RunStatusView,
+} from './queries.js';
+export {
+  saveCandidateToWatchlist,
+  listWatchlistForPrincipal,
+  updateWatchlistNoteForPrincipal,
+  removeWatchlistEntryForPrincipal,
+  normalizeNote,
+  MAX_NOTE_LENGTH,
+  type WatchlistView,
+} from './watchlist.js';
 export { type ScoutingContext, requirePrincipal, isUuid } from './context.js';
 export { loadSnapshotInputs } from './loader.js';
 export {

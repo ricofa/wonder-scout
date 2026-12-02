@@ -9,6 +9,7 @@ import { runScoutingWorkflow, type ScoutingWorkflowDeps, type WorkflowResult } f
 import { WorkflowError, type WorkflowErrorCode } from '../src/errors.js';
 import { LexicalMethodologyRetriever, loadKnowledgeBase, RagUnavailableError, type MethodologyRetriever, type RagQuery } from '@wonderscout/rag';
 import { createOtelObserver } from '@anvia/otel';
+import { SpanStatusCode } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ScoutingContext } from '@wonderscout/scouting-service';
@@ -245,6 +246,39 @@ describe('evidence and abstention', () => {
     expect(strays, 'spans outside the run trace').toEqual([]);
     const stored = await findRunById(handle.db, result.runId);
     expect(stored?.traceId).toBe(result.traceId);
+    await provider.shutdown();
+  }, 120_000);
+
+  it('marks a failed step ERROR with its error name only, and exports no request text or error detail', async () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    provider.register();
+    const tracer = provider.getTracer('workflow-test');
+    const telemetry = { tracer, agentObserver: createOtelObserver({ tracer, captureMode: 'safe' }) };
+    const detail = 'the methodology store could not be searched at http://internal.example.test:6333';
+    const down: MethodologyRetriever = {
+      retrieve: async (_query: RagQuery) => {
+        throw new RagUnavailableError(detail);
+      },
+    };
+    const model = new ScriptedModel('scripted-trace-fail', [requestStatsForAllCandidates, answerFromEvidence()]);
+    const code = await codeOf(
+      runScoutingWorkflow(depsFor(userA, model, { methodology: down, telemetry }), ctxOf(userA), requestFor('wf-trace-fail-1')),
+    );
+    expect(code).toBe('rag_unavailable');
+
+    const spans = exporter.getFinishedSpans();
+    const retrieval = spans.find((span) => span.name === 'scouting.retrieval');
+    expect(retrieval?.status.code).toBe(SpanStatusCode.ERROR);
+    // The workflow wraps the retrieval failure in its own stable error before the span closes: the status carries that name.
+    expect(retrieval?.status.message).toBe('WorkflowError');
+
+    // Safe capture: no brief, no error detail, no endpoint, no credential-looking value in any exported span.
+    const exported = JSON.stringify(spans.map((span) => ({ name: span.name, attributes: span.attributes, events: span.events })));
+    expect(exported).not.toContain('Find synthetic playmakers');
+    expect(exported).not.toContain(detail);
+    expect(exported).not.toContain('internal.example.test');
+    expect(exported).not.toMatch(/Basic [A-Za-z0-9+/=]{8,}/);
     await provider.shutdown();
   }, 120_000);
 

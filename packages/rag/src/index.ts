@@ -13,3 +13,12 @@ export {
 export { LexicalMethodologyRetriever, tokenize } from './lexical-retriever.js';
 export { EMBEDDING, METHODOLOGY_COLLECTION, QdrantMethodologyRetriever, type MethodologyStore } from './qdrant-retriever.js';
 export { ingestChunks, type IngestReport } from './ingest.js';
+export {
+  assertMethodologyReady,
+  countActivePoints,
+  openMethodologyRuntime,
+  syncMethodologyCollection,
+  type MethodologyRuntime,
+  type MethodologyRuntimeOptions,
+  type MethodologySyncReport,
+} from './runtime.js';

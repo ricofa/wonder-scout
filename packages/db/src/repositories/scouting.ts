@@ -511,3 +511,59 @@ export async function listAttemptsForRun(db: Db, runId: string): Promise<Scoutin
     .where(eq(scoutingAssessmentAttempts.runId, runId))
     .orderBy(scoutingAssessmentAttempts.attemptNumber);
 }
+
+/** Owner-scoped lookup of one saved entry. Another user's entry is indistinguishable from a missing one. */
+export async function findWatchlistEntryForUser(
+  db: Db,
+  input: { userId: string; entryId: string },
+): Promise<WatchlistEntry | undefined> {
+  const [row] = await db
+    .select()
+    .from(watchlistEntries)
+    .where(and(eq(watchlistEntries.id, input.entryId), eq(watchlistEntries.userId, input.userId)))
+    .limit(1);
+  return row;
+}
+
+/** One page of the owner's entries, newest first. `total` counts all of the owner's entries for the same page. */
+export async function listWatchlistPage(
+  db: Db,
+  input: { userId: string; limit: number; offset: number },
+): Promise<{ entries: WatchlistEntry[]; total: number }> {
+  const [entries, [count]] = await Promise.all([
+    db
+      .select()
+      .from(watchlistEntries)
+      .where(eq(watchlistEntries.userId, input.userId))
+      .orderBy(desc(watchlistEntries.savedAt), desc(watchlistEntries.id))
+      .limit(input.limit)
+      .offset(input.offset),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(watchlistEntries)
+      .where(eq(watchlistEntries.userId, input.userId)),
+  ]);
+  return { entries, total: count?.total ?? 0 };
+}
+
+/** Replaces the note of an owner's entry. Returns undefined when the entry is not the owner's. */
+export async function updateWatchlistNote(
+  db: Db,
+  input: { userId: string; entryId: string; note: string | null },
+): Promise<WatchlistEntry | undefined> {
+  const [row] = await db
+    .update(watchlistEntries)
+    .set({ note: input.note })
+    .where(and(eq(watchlistEntries.id, input.entryId), eq(watchlistEntries.userId, input.userId)))
+    .returning();
+  return row;
+}
+
+/** Deletes an owner's entry. Returns false when there was nothing of the owner's to delete. */
+export async function deleteWatchlistEntry(db: Db, input: { userId: string; entryId: string }): Promise<boolean> {
+  const rows = await db
+    .delete(watchlistEntries)
+    .where(and(eq(watchlistEntries.id, input.entryId), eq(watchlistEntries.userId, input.userId)))
+    .returning({ id: watchlistEntries.id });
+  return rows.length > 0;
+}

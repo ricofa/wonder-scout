@@ -9,7 +9,11 @@ export type ScoutingServiceErrorCode =
   | 'season_mismatch'
   | 'idempotency_conflict'
   | 'idempotency_in_progress'
-  | 'run_not_found';
+  | 'run_not_found'
+  | 'run_not_completed'
+  | 'candidate_not_found'
+  | 'watchlist_entry_not_found'
+  | 'note_invalid';
 
 /**
  * Typed error raised at the service boundary. Each code is a stable contract for callers and tests.
