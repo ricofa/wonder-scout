@@ -1,0 +1,23 @@
+meta {
+  name: Watchlist delete
+  type: http
+  seq: 23
+  tags: [
+    llm
+  ]
+}
+
+delete {
+  url: {{baseUrl}}/api/watchlist/{{entryId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{origin}}
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 204
+}

@@ -1,0 +1,20 @@
+meta {
+  name: Watchlist refuses requests without a session
+  type: http
+  seq: 31
+}
+
+get {
+  url: {{baseUrl}}/api/watchlist
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  await bru.cookies.jar().clear();
+}
+
+assert {
+  res.status: eq 401
+  res.body.error.code: eq unauthenticated
+}

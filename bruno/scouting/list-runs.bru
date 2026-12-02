@@ -1,0 +1,20 @@
+meta {
+  name: List my runs
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/scouting/runs?limit=5
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data: isArray
+}

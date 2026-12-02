@@ -1,0 +1,28 @@
+meta {
+  name: State-changing request from a foreign origin is rejected
+  type: http
+  seq: 32
+}
+
+post {
+  url: {{baseUrl}}/api/auth/sign-in/email
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: https://evil.example
+}
+
+body:json {
+  {
+    "email": "nobody@example.test",
+    "password": "irrelevant-password-value"
+  }
+}
+
+assert {
+  res.status: eq 403
+  res.body.error.code: eq csrf_rejected
+}

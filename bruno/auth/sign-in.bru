@@ -1,0 +1,33 @@
+meta {
+  name: Sign in (Alice)
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/auth/sign-in/email
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+}
+
+body:json {
+  {
+    "email": "{{aliceEmail}}",
+    "password": "{{password}}"
+  }
+}
+
+script:post-response {
+  const raw = [].concat(res.getHeader("set-cookie") || []);
+  const pair = raw.map((c) => String(c).split(";")[0]).find((c) => c.includes("session_token="));
+  if (pair) bru.setVar("sessionCookie", pair);
+}
+
+assert {
+  res.status: eq 200
+}

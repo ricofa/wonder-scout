@@ -1,0 +1,24 @@
+meta {
+  name: Current session and me
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/me
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.userId: isDefined
+}
+
+script:post-response {
+  bru.setVar("aliceUserId", res.body.data.userId);
+}

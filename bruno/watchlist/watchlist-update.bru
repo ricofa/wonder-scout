@@ -1,0 +1,31 @@
+meta {
+  name: Watchlist update note
+  type: http
+  seq: 22
+  tags: [
+    llm
+  ]
+}
+
+patch {
+  url: {{baseUrl}}/api/watchlist/{{entryId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+  Cookie: {{sessionCookie}}
+}
+
+body:json {
+  {
+    "note": "Bruno: updated note"
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.note: eq Bruno: updated note
+}

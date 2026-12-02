@@ -1,0 +1,10 @@
+meta {
+  name: Scouting
+  seq: 2
+}
+
+script:pre-request {
+  // Requests in this folder send their own session in an explicit Cookie header. Clear the cookie jar so a
+  // session left by an earlier request (for example sign-up Bob) is never sent alongside it.
+  await bru.cookies.jar().clear();
+}

@@ -1,0 +1,55 @@
+meta {
+  name: Create scouting run (paid LLM call)
+  type: http
+  seq: 11
+  tags: [
+    llm
+  ]
+}
+
+post {
+  url: {{baseUrl}}/api/scouting/runs
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+  Cookie: {{sessionCookie}}
+}
+
+body:json {
+  {
+    "snapshotId": "{{snapshotId}}",
+    "season": "2025-26",
+    "roleId": "advanced-playmaker",
+    "evaluationDate": "2026-06-30",
+    "ageMin": 16,
+    "ageMax": 25,
+    "limit": 5,
+    "brief": "Bruno shortlist: advanced playmakers with strong chance creation",
+    "idempotencyKey": "{{runKey}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("runKey", "bruno-" + Date.now());
+  bru.setVar("pollAttempts", 0);
+}
+
+script:post-response {
+  if (res.body && res.body.data && res.body.data.runId) {
+    bru.setVar("runId", res.body.data.runId);
+  }
+}
+
+assert {
+  res.status: in 200,202
+  res.body.data.runId: isDefined
+}
+
+docs {
+  Starts a real Agent run and calls the configured model, so it costs money. Tagged `llm`: the default run excludes it.
+  Retrying with the same idempotencyKey must return the same runId (see security/replay-same-key).
+}
