@@ -1,0 +1,113 @@
+import { fileURLToPath } from 'node:url';
+import type { CompletionModel } from '@anvia/core';
+import { OpenAIClient } from '@anvia/openai';
+import type { Db } from '@wonderscout/db';
+import type { ScoutingContext } from '@wonderscout/scouting-service';
+import {
+  createLensTelemetry,
+  createStdioMcpConnector,
+  runScoutingWorkflow,
+  WorkflowError,
+  type LensTelemetry,
+  type WorkflowOptions,
+  type WorkflowResult,
+} from '@wonderscout/scouting-workflow';
+import { KNOWLEDGE_BASE_VERSION, type MethodologyRetriever } from '@wonderscout/rag';
+import type { LensConfig } from './config.js';
+
+export const MCP_ENTRY_PATH = fileURLToPath(new URL('../../mcp-server/dist/stdio.js', import.meta.url));
+
+/** Same budgets as the live workflow test, so the production path is the one that was verified live. */
+export const PRODUCTION_MAX_TOKENS = 1500;
+export const PRODUCTION_MAX_TURNS = 20;
+
+/**
+ * Runs one scouting request for a server-resolved principal. The HTTP layer never builds the context from the body.
+ * The runner is injected so tests can use a scripted Agent and production can use a real model.
+ */
+export type ScoutingRunner = (ctx: ScoutingContext, input: unknown, options: WorkflowOptions) => Promise<WorkflowResult>;
+
+export interface RunnerOptions {
+  db: Db;
+  model: CompletionModel;
+  methodology: MethodologyRetriever;
+  databaseUrl: string;
+  mcpEntryPath?: string;
+  timeoutMs?: number;
+  telemetry?: LensTelemetry;
+  maxTokens?: number;
+  maxTurns?: number;
+}
+
+export function createScoutingRunner(options: RunnerOptions): ScoutingRunner {
+  return (ctx, input, workflowOptions) =>
+    runScoutingWorkflow(
+      {
+        db: options.db,
+        model: options.model,
+        methodology: options.methodology,
+        knowledgeBaseVersion: KNOWLEDGE_BASE_VERSION,
+        maxTokens: options.maxTokens ?? PRODUCTION_MAX_TOKENS,
+        maxTurns: options.maxTurns ?? PRODUCTION_MAX_TURNS,
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
+        connectMcp: createStdioMcpConnector({
+          entryPath: options.mcpEntryPath ?? MCP_ENTRY_PATH,
+          databaseUrl: options.databaseUrl,
+          principalId: ctx.userId,
+        }),
+      },
+      ctx,
+      input,
+      workflowOptions,
+    );
+}
+
+export interface AgentConfig {
+  openaiApiKey?: string | undefined;
+  openaiBaseUrl?: string | undefined;
+  openaiModelId?: string | undefined;
+}
+
+/** Builds the Lens exporter from complete settings, or returns undefined when Lens is not configured. */
+export function telemetryFromConfig(lens: LensConfig | undefined): LensTelemetry | undefined {
+  if (lens === undefined) return undefined;
+  return createLensTelemetry({
+    baseUrl: lens.baseUrl,
+    publicKey: lens.publicKey,
+    secretKey: lens.secretKey,
+    environment: lens.environment,
+    release: lens.release,
+  });
+}
+
+/**
+ * Production runner from environment settings. Retrieval is required and must be the Qdrant-backed retriever; the
+ * runner has no lexical default, so a missing retriever is a type error rather than a silent downgrade. Without a
+ * configured model each request fails with `agent_unavailable` (503) instead of starting a run that cannot finish.
+ */
+export function createConfiguredRunner(
+  db: Db,
+  databaseUrl: string,
+  agent: AgentConfig,
+  methodology: MethodologyRetriever,
+  telemetry?: LensTelemetry,
+): ScoutingRunner {
+  const { openaiApiKey, openaiBaseUrl, openaiModelId } = agent;
+  if (openaiApiKey === undefined || openaiBaseUrl === undefined || openaiModelId === undefined) {
+    return async () => {
+      throw new WorkflowError('agent_unavailable', 'the scouting agent is not configured');
+    };
+  }
+  const model = new OpenAIClient({ apiKey: openaiApiKey, baseUrl: openaiBaseUrl }).completionModel({
+    modelId: openaiModelId,
+    api: 'chat',
+  });
+  return createScoutingRunner({
+    db,
+    model,
+    databaseUrl,
+    methodology,
+    ...(telemetry === undefined ? {} : { telemetry }),
+  });
+}
