@@ -1,4 +1,5 @@
-import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import type { CompletionModel } from '@anvia/core';
 import { OpenAIClient } from '@anvia/openai';
 import type { Db } from '@wonderscout/db';
@@ -15,7 +16,12 @@ import {
 import { KNOWLEDGE_BASE_VERSION, type MethodologyRetriever } from '@wonderscout/rag';
 import type { LensConfig } from './config.js';
 
-export const MCP_ENTRY_PATH = fileURLToPath(new URL('../../mcp-server/dist/stdio.js', import.meta.url));
+// The stdio server sits beside the package's main entry. Resolving through the workspace package name keeps this valid
+// from src/, dist/ and the compiled harness, regardless of where the API folder lives in the repository.
+export const MCP_ENTRY_PATH = join(
+  dirname(createRequire(import.meta.url).resolve('@wonderscout/mcp-server')),
+  'stdio.js',
+);
 
 /** Same budgets as the live workflow test, so the production path is the one that was verified live. */
 export const PRODUCTION_MAX_TOKENS = 1500;

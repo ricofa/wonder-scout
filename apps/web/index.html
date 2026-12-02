@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" class="dark" style="color-scheme: dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="WonderScout AI: scouting intelligence with synthetic demo data." />
+    <title>WonderScout</title>
+    <!-- Applies the stored theme before first paint. Key and values must match src/lib/theme.ts. Default: dark. -->
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var theme = 'dark';
+        try {
+          if (window.localStorage.getItem('wonderscout.theme') === 'light') theme = 'light';
+        } catch (error) {
+          theme = 'dark';
+        }
+        root.classList.remove('dark', 'light');
+        root.classList.add(theme);
+        root.style.colorScheme = theme;
+      })();
+    </script>
+  </head>
+  <body class="bg-background text-foreground antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -24,5 +24,5 @@ pnpm-debug.log*
 .vscode/
 .idea/
 
-# Test-only build output for the no-cost Bruno harness (packages/api)
+# Test-only build output for the no-cost Bruno harness (apps/api)
 .harness-build/
