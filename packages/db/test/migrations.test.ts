@@ -4,6 +4,11 @@ import { openDb, testDatabaseUrl } from './helpers.js';
 import type { DbHandle } from '../src/client.js';
 
 const EXPECTED_TABLES = [
+  'auth_account',
+  'auth_rate_limit',
+  'auth_session',
+  'auth_user',
+  'auth_verification',
   'data_snapshots',
   'data_sources',
   'metric_definitions',
@@ -44,7 +49,7 @@ describe('migrations on a clean database', () => {
   it('records every migration, including the custom immutability migration', async () => {
     const rows = await handle.db.execute<{ count: number }>(sql`
       SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations`);
-    expect(rows.rows[0]?.count).toBe(6);
+    expect(rows.rows[0]?.count).toBe(7);
   });
 
   it('adds the nullable methodology knowledge base version to assessments without touching run versions', async () => {

@@ -1,0 +1,41 @@
+meta {
+  name: Poll run status until stored
+  type: http
+  seq: 12
+  tags: [
+    llm
+  ]
+}
+
+get {
+  url: {{baseUrl}}/api/scouting/runs/{{runId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.run.runId: eq {{runId}}
+  res.body.data.assessmentState: in stored,pending,running
+}
+
+script:post-response {
+  // Bruno has no loop, so this request re-sends itself: until the assessment is stored, the run has failed, or
+  // 60 attempts (about two minutes) are spent. The next request (candidates, assessment) then reads a stored result.
+  const data = res.body && res.body.data ? res.body.data : {};
+  const attempts = Number(bru.getVar("pollAttempts") || 0) + 1;
+  bru.setVar("pollAttempts", attempts);
+  const done = data.assessmentState === "stored" || (data.run && data.run.runStatus === "failed");
+  if (!done && attempts < 60) {
+    await bru.sleep(2000);
+    bru.runner.setNextRequest("Poll run status until stored");
+  }
+}
+
+docs {
+  Re-sent by its own post-response script until `assessmentState` is `stored` (or the run failed, or the budget ran out).
+}

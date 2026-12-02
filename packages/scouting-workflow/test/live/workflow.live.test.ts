@@ -102,7 +102,7 @@ describe.skipIf(!enabled)('live scouting workflow (opt-in)', () => {
         knowledgeBaseVersion: KNOWLEDGE_BASE_VERSION,
         timeoutMs: LIVE_TIMEOUT_MS - 20_000,
         maxTokens: 1500,
-        maxTurns: 8,
+        maxTurns: 20,
       },
       { userId: user.id },
       {

@@ -1,0 +1,33 @@
+meta {
+  name: Spoofed X-Forwarded-For does not change authentication
+  type: http
+  seq: 33
+}
+
+post {
+  url: {{baseUrl}}/api/auth/sign-in/email
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+  X-Forwarded-For: 203.0.113.250
+}
+
+body:json {
+  {
+    "email": "{{aliceEmail}}",
+    "password": "definitely-not-the-password"
+  }
+}
+
+assert {
+  res.status: eq 401
+}
+
+docs {
+  The API only honours X-Forwarded-For from configured trusted proxies (API_TRUSTED_PROXIES). From a direct client the
+  header is ignored, so a forged address cannot reset the rate-limit bucket. Repeated failures still end in 429.
+}

@@ -1,0 +1,43 @@
+{
+  "name": "@wonderscout/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Hono HTTP adapter: Better Auth session authentication, scouting runs, assessments, and watchlist.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "start": "node --env-file-if-exists=../../.env dist/server.js",
+    "ingest:methodology": "node --env-file-if-exists=../../.env dist/ingest-methodology.js",
+    "bruno:harness": "tsc -p tsconfig.harness.json && node .harness-build/test/bruno-harness/server.js"
+  },
+  "dependencies": {
+    "@anvia/core": "1.18.0",
+    "@anvia/openai": "1.3.8",
+    "@hono/node-server": "2.1.8",
+    "@wonderscout/db": "workspace:*",
+    "@wonderscout/mcp-server": "workspace:*",
+    "@wonderscout/rag": "workspace:*",
+    "@wonderscout/scouting-service": "workspace:*",
+    "@wonderscout/scouting-workflow": "workspace:*",
+    "better-auth": "1.7.25",
+    "hono": "4.13.19",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "vitest": "5.1.0"
+  }
+}

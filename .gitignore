@@ -23,3 +23,6 @@ pnpm-debug.log*
 *:Zone.Identifier
 .vscode/
 .idea/
+
+# Test-only build output for the no-cost Bruno harness (packages/api)
+.harness-build/

@@ -1,0 +1,43 @@
+meta {
+  name: Same idempotency key replays the same run
+  type: http
+  seq: 39
+  tags: [
+    llm
+  ]
+}
+
+post {
+  url: {{baseUrl}}/api/scouting/runs
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+  Cookie: {{sessionCookie}}
+}
+
+body:json {
+  {
+    "snapshotId": "{{snapshotId}}",
+    "season": "2025-26",
+    "roleId": "advanced-playmaker",
+    "evaluationDate": "2026-06-30",
+    "ageMin": 16,
+    "ageMax": 25,
+    "limit": 5,
+    "brief": "Bruno shortlist: advanced playmakers with strong chance creation",
+    "idempotencyKey": "{{runKey}}"
+  }
+}
+
+assert {
+  res.status: in 200,202
+  res.body.data.runId: eq {{runId}}
+}
+
+docs {
+  Run after scouting/create-run with the same runKey. It must return the same runId and must not start a second run.
+}

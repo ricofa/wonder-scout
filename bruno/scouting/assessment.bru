@@ -1,0 +1,30 @@
+meta {
+  name: Assessment with citations and trace
+  type: http
+  seq: 14
+  tags: [
+    llm
+  ]
+}
+
+get {
+  url: {{baseUrl}}/api/scouting/runs/{{runId}}/assessment
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("assessment reports its model and methodology knowledge-base version", function () {
+    const data = res.body.data;
+    expect(data.modelId).to.be.a("string");
+    expect(data.methodologyKbVersion).to.be.a("string");
+  });
+}

@@ -14,8 +14,16 @@ export const SYNTHETIC_SOURCE = {
   attribution: 'Fictional data generated for Gate A development and tests',
   rightsStatus: 'permitted' as const,
 };
-export const SYNTHETIC_IMPORT_VERSION = 'synthetic-v1';
+/**
+ * v2 adds the engine contract that v1 lacked: a position source record per player and season, engine position codes,
+ * and the AMC metrics the advanced-playmaker role requires. v1 snapshots are left untouched and stay in the database.
+ */
+export const SYNTHETIC_IMPORT_VERSION = 'synthetic-v2';
 export const SYNTHETIC_DOB_REF = 'synthetic-fixture:dob-v1';
+/** Must equal the scouting-service POSITION_SOURCE_FILE; a regression test pins the two together. */
+export const SYNTHETIC_POSITION_SOURCE_FILE = 'synthetic-positions';
+/** Metric keys required by the advanced-playmaker role (scouting-engine). */
+export const SYNTHETIC_AMC_METRIC_KEYS = ['key_passes', 'big_chances_created', 'assists', 'through_balls'] as const;
 
 export const SYNTHETIC_SEASONS = [
   { code: '2025-26', startDate: '2025-08-15', endDate: '2026-05-24', dataAsOf: '2026-05-24' },
@@ -26,13 +34,18 @@ export const SYNTHETIC_TEAMS = ['Synthetic FC Alpha', 'Synthetic FC Beta', 'Synt
 
 type Position = 'GK' | 'DEF' | 'MID' | 'FWD';
 
+/** Engine position code written to the position source record for each position group. */
+export const SYNTHETIC_POSITION_CODE: Record<Position, string> = { GK: 'GK', DEF: 'CB', MID: 'AMC', FWD: 'FWL' };
+
 export interface SyntheticPlayer {
   key: string;
   displayName: string;
   positionGroup: Position;
+  positionCode: string;
   teamName: string;
   birthDate: string | null;
   dobStatus: 'verified' | 'unverified_source_value' | 'missing';
+  fullTime: boolean;
 }
 
 export interface SyntheticStat {
@@ -44,6 +57,10 @@ export interface SyntheticStat {
   passesCompleted: number;
   passesAttempted: number;
   tackles: number;
+  keyPasses: number;
+  bigChancesCreated: number;
+  assists: number;
+  throughBalls: number;
 }
 
 /** Small, fixed-state PRNG (mulberry32). Pure and portable across runtimes. */
@@ -58,11 +75,15 @@ export function createRng(seed: number): () => number {
   };
 }
 
-const POSITION_PLAN: { position: Position; count: number }[] = [
+// The trailing MID block is appended (not inserted) so the v1 players keep their keys and identities.
+// The advanced-playmaker role needs at least 20 comparable peers per metric, so the AMC pool is 6 + 30 = 36.
+// `fullTime` players always have a verified DOB and at least 900 minutes, so the peer pool survives the eligibility filters.
+const POSITION_PLAN: { position: Position; count: number; fullTime?: boolean }[] = [
   { position: 'GK', count: 2 },
   { position: 'DEF', count: 6 },
   { position: 'MID', count: 6 },
   { position: 'FWD', count: 6 },
+  { position: 'MID', count: 30, fullTime: true },
 ];
 
 function birthDateFor(rng: () => number): string {
@@ -84,14 +105,17 @@ export function buildSyntheticFixture() {
       const key = `SYN-${String(n).padStart(3, '0')}`;
       const roll = rng();
       // Most DOBs are verified in the fixture; a few are unverified or missing to exercise eligibility failures.
-      const dobStatus: SyntheticPlayer['dobStatus'] = roll < 0.8 ? 'verified' : roll < 0.9 ? 'unverified_source_value' : 'missing';
+      const drawn: SyntheticPlayer['dobStatus'] = roll < 0.8 ? 'verified' : roll < 0.9 ? 'unverified_source_value' : 'missing';
+      const dobStatus = plan.fullTime ? 'verified' : drawn;
       players.push({
         key,
         displayName: `Synthetic Player ${String(n).padStart(3, '0')}`,
         positionGroup: plan.position,
+        positionCode: SYNTHETIC_POSITION_CODE[plan.position],
         teamName: SYNTHETIC_TEAMS[Math.floor(rng() * SYNTHETIC_TEAMS.length)] ?? SYNTHETIC_TEAMS[0],
         birthDate: dobStatus === 'verified' ? birthDateFor(rng) : null,
         dobStatus,
+        fullTime: plan.fullTime === true,
       });
     }
   }
@@ -99,7 +123,8 @@ export function buildSyntheticFixture() {
   const stats: SyntheticStat[] = [];
   for (const season of SYNTHETIC_SEASONS) {
     for (const p of players) {
-      const minutes = Math.floor(rng() * 3001);
+      const drawnMinutes = Math.floor(rng() * 3001);
+      const minutes = p.fullTime ? Math.max(900, drawnMinutes) : drawnMinutes;
       const attempted = 20 + Math.floor(rng() * 60);
       stats.push({
         playerKey: p.key,
@@ -110,6 +135,10 @@ export function buildSyntheticFixture() {
         passesCompleted: Math.floor(attempted * (0.6 + rng() * 0.3)),
         passesAttempted: attempted,
         tackles: Math.floor(rng() * 40),
+        keyPasses: Math.floor(rng() * 60),
+        bigChancesCreated: Math.floor(rng() * 20),
+        assists: Math.floor(rng() * 12),
+        throughBalls: Math.floor(rng() * 30),
       });
     }
   }

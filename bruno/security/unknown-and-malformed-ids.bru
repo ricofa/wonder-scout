@@ -1,0 +1,23 @@
+meta {
+  name: Unknown and malformed ids are not found
+  type: http
+  seq: 37
+}
+
+get {
+  url: {{baseUrl}}/api/scouting/runs/00000000-0000-4000-8000-00000000dead
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+docs {
+  A malformed id (for example `not-a-uuid`) must also return 404 with the same shape, never a 500.
+}

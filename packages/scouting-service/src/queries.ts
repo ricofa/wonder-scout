@@ -1,4 +1,14 @@
-import { findRunById, listRunCandidates, listRunsForUser, type Db, type ScoutingCandidate, type ScoutingRun } from '@wonderscout/db';
+import {
+  findAssessmentForRun,
+  findRunById,
+  listAttemptsForRun,
+  listRunCandidates,
+  listRunsForUser,
+  type Db,
+  type ScoutingAssessment,
+  type ScoutingCandidate,
+  type ScoutingRun,
+} from '@wonderscout/db';
 import { requirePrincipal, isUuid, type ScoutingContext } from './context.js';
 import { ScoutingServiceError } from './errors.js';
 
@@ -79,4 +89,55 @@ function toCandidateView(row: ScoutingCandidate): CandidateView {
     evidence: row.evidence,
     coverage: row.coverage,
   };
+}
+
+export type AssessmentState = 'pending' | 'running' | 'stored';
+
+export interface AssessmentView {
+  status: 'validated' | 'abstained' | 'failed';
+  modelId: string;
+  methodologyKbVersion: string | null;
+  toolCallCount: number;
+  /** The verified assessment. Present only when `status` is `validated`. */
+  assessment: unknown;
+  reasons: unknown;
+  createdAt: Date;
+}
+
+export interface RunStatusView {
+  run: RunSummary;
+  /** `pending`: the engine finished and no Agent attempt has started. `running`: an attempt holds the lease. */
+  assessmentState: AssessmentState;
+  assessment: AssessmentView | null;
+}
+
+function toAssessmentView(row: ScoutingAssessment): AssessmentView {
+  return {
+    status: row.status,
+    modelId: row.modelId,
+    methodologyKbVersion: row.methodologyKbVersion,
+    toolCallCount: row.toolCallCount,
+    assessment: row.assessment,
+    reasons: row.reasons,
+    createdAt: row.createdAt,
+  };
+}
+
+/** Status of one owned run, including the Agent phase. Read-only; other users' runs are reported as not found. */
+export async function getRunStatusForPrincipal(db: Db, ctx: ScoutingContext, runId: string): Promise<RunStatusView> {
+  const detail = await getRunForPrincipal(db, ctx, runId);
+  const stored = await findAssessmentForRun(db, detail.run.runId);
+  if (stored) {
+    return { run: detail.run, assessmentState: 'stored', assessment: toAssessmentView(stored) };
+  }
+  const attempts = await listAttemptsForRun(db, detail.run.runId);
+  const running = attempts.some((a) => a.status === 'running');
+  return { run: detail.run, assessmentState: running ? 'running' : 'pending', assessment: null };
+}
+
+/** The stored assessment of one owned run, or null while the Agent phase has not stored one. */
+export async function getAssessmentForPrincipal(db: Db, ctx: ScoutingContext, runId: string): Promise<AssessmentView | null> {
+  await getRunForPrincipal(db, ctx, runId);
+  const stored = await findAssessmentForRun(db, runId);
+  return stored ? toAssessmentView(stored) : null;
 }

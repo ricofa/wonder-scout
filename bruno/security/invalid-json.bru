@@ -1,0 +1,26 @@
+meta {
+  name: Malformed JSON body is rejected
+  type: http
+  seq: 34
+}
+
+post {
+  url: {{baseUrl}}/api/scouting/runs
+  body: text
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+  Cookie: {{sessionCookie}}
+}
+
+body:text {
+  {not json
+}
+
+assert {
+  res.status: eq 400
+  res.body.error.code: eq request_invalid
+}

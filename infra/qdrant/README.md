@@ -19,3 +19,13 @@ Local Qdrant vector store for the Anvia compatibility spike (prompt 05). Not a p
 4. Stop (keeps data): `docker compose -f infra/qdrant/docker-compose.yml down`
 
 The spike reads `QDRANT_URL` and `QDRANT_API_KEY` from the repo-root `.env`. Keep both files out of git.
+
+## Transport: HTTP is for isolated local development only
+
+This compose file serves plain HTTP on loopback, so `QDRANT_URL=http://127.0.0.1:6333` is acceptable only on an
+isolated local development machine. The `QDRANT_API_KEY` travels in cleartext over that connection, and the
+ingest script warns about it ("Api key is used with unsecure connection").
+
+**Any remote or shared deployment must use TLS.** Put Qdrant behind a TLS-terminating reverse proxy or enable
+Qdrant's own TLS, and set `QDRANT_URL` to an `https://` address. Do not expose the port 6333 on a network
+interface without TLS and without a firewall in front of it.

@@ -1,0 +1,30 @@
+meta {
+  name: Oversized body is rejected before parsing
+  type: http
+  seq: 35
+}
+
+post {
+  url: {{baseUrl}}/api/scouting/runs
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+  Cookie: {{sessionCookie}}
+}
+
+body:json {
+  {}
+}
+
+script:pre-request {
+  req.setBody(JSON.stringify({ brief: "x".repeat(20 * 1024) }));
+}
+
+assert {
+  res.status: eq 413
+  res.body.error.code: eq payload_too_large
+}

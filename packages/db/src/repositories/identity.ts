@@ -182,3 +182,20 @@ export async function findUserById(db: Db, id: string): Promise<User | undefined
   const [row] = await db.select().from(users).where(eq(users.id, id)).limit(1);
   return row;
 }
+
+/**
+ * Returns the domain user for an authenticated account, creating it on first sign-in. The insert is idempotent on
+ * `auth_subject`, so concurrent first requests converge on one row and one uuid.
+ */
+export async function ensureUserForAuthSubject(db: Db, input: { authSubject: string; displayName: string }): Promise<User> {
+  const inserted = await db
+    .insert(users)
+    .values(input)
+    .onConflictDoNothing({ target: users.authSubject })
+    .returning();
+  if (inserted[0]) return inserted[0];
+  return one(
+    await db.select().from(users).where(eq(users.authSubject, input.authSubject)).limit(1),
+    'ensureUserForAuthSubject',
+  );
+}

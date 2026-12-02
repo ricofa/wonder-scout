@@ -91,6 +91,11 @@ export interface ScoutingWorkflowDeps {
 export interface WorkflowOptions {
   /** Caller cancellation. Cancelled attempts are released, so the same key can be retried immediately. */
   signal?: AbortSignal;
+  /**
+   * Fires once the run row exists, before the Agent phase starts. It lets a caller answer with the run id while the
+   * Agent keeps working. Not called when the request is rejected before the run is written.
+   */
+  onRunReady?: (runId: string) => void;
 }
 
 export type WorkflowResult = {
@@ -193,10 +198,12 @@ async function runWorkflow(
       const run = await findRunByIdempotencyKey(deps.db, { userId: ctx.userId, idempotencyKey: request.idempotencyKey });
       if (run === undefined) throw error;
       setActiveAttributes({ 'run.id': run.id, 'workflow.status': 'in_progress' });
+      options.onRunReady?.(run.id);
       return inProgress(run.id, null, null);
     }
     throw error;
   }
+  options.onRunReady?.(persisted.runId);
   setActiveAttributes({ 'run.id': persisted.runId, 'run.engine_outcome': persisted.outcome });
 
   // Fast path: a stored assessment is replayed without claiming anything.

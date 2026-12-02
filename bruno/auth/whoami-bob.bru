@@ -1,0 +1,33 @@
+meta {
+  name: Identity check (Bob via /api/me)
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/me
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{bobCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.userId: isDefined
+  res.body.data.userId: neq {{aliceUserId}}
+}
+
+script:pre-request {
+  await bru.cookies.jar().clear();
+}
+
+script:post-response {
+  if (res.body && res.body.data && res.body.data.userId) bru.setVar("bobUserId", res.body.data.userId);
+}
+
+docs {
+  Confirms the Bob session is a different account from Alice. Cross-user checks rely on this.
+}

@@ -1,0 +1,20 @@
+meta {
+  name: Protected routes refuse requests without a session
+  type: http
+  seq: 30
+}
+
+get {
+  url: {{baseUrl}}/api/me
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  await bru.cookies.jar().clear();
+}
+
+assert {
+  res.status: eq 401
+  res.body.error.code: eq unauthenticated
+}

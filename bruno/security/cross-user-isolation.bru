@@ -1,0 +1,27 @@
+meta {
+  name: Another user cannot read Alice's run
+  type: http
+  seq: 38
+  tags: [
+    llm
+  ]
+}
+
+get {
+  url: {{baseUrl}}/api/scouting/runs/{{runId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{bobCookie}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+docs {
+  Requires a run created by Alice in this same run (scouting/create-run). Bob's session gets 404, not 403, so run
+  existence is not revealed.
+}

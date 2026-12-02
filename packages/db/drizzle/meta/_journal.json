@@ -43,6 +43,13 @@
       "when": 1796117408294,
       "tag": "0005_assessment_attempts_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796121677846,
+      "tag": "0006_auth_tables",
+      "breakpoints": true
     }
   ]
 }

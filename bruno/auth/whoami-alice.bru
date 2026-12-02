@@ -1,0 +1,33 @@
+meta {
+  name: Identity check (Alice via /api/me)
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/me
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.userId: isDefined
+}
+
+script:pre-request {
+  // Clear the jar so only this request's explicit session cookie identifies the principal.
+  await bru.cookies.jar().clear();
+}
+
+script:post-response {
+  if (res.body && res.body.data && res.body.data.userId) bru.setVar("aliceUserId", res.body.data.userId);
+}
+
+docs {
+  Confirms which account the Alice session belongs to. Ownership assertions later compare against this id.
+}

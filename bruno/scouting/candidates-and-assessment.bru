@@ -1,0 +1,35 @@
+meta {
+  name: Candidates and assessment
+  type: http
+  seq: 13
+  tags: [
+    llm
+  ]
+}
+
+get {
+  url: {{baseUrl}}/api/scouting/runs/{{runId}}/candidates
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data: isArray
+}
+
+script:post-response {
+  if (res.body.data && res.body.data.length > 0) {
+    bru.setVar("playerId", res.body.data[0].playerId);
+  }
+}
+
+tests {
+  test("candidates carry an id that can be watchlisted", function () {
+    expect(bru.getVar("playerId")).to.be.a("string");
+  });
+}

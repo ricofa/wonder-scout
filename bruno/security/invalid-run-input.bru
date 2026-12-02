@@ -1,0 +1,41 @@
+meta {
+  name: Invalid run input is rejected without starting a run
+  type: http
+  seq: 36
+}
+
+post {
+  url: {{baseUrl}}/api/scouting/runs
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Origin: {{origin}}
+  Cookie: {{sessionCookie}}
+}
+
+body:json {
+  {
+    "snapshotId": "not-a-uuid",
+    "season": "2025-26",
+    "roleId": "advanced-playmaker",
+    "evaluationDate": "2026-06-30",
+    "ageMin": 12,
+    "ageMax": 25,
+    "limit": 50,
+    "brief": "short",
+    "idempotencyKey": "bruno-invalid",
+    "userId": "00000000-0000-4000-8000-000000000001"
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body.error.code: eq request_invalid
+}
+
+docs {
+  Also sends an extra `userId`: the principal always comes from the session, and the strict schema rejects unknown fields.
+}

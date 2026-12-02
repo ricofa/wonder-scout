@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { listPlayersByIds, type Db } from '@wonderscout/db';
+import { findSeasonById, listPlayersByIds, type Db } from '@wonderscout/db';
 import type { PlayerRecord, RoleDefinition } from '@wonderscout/scouting-engine';
 import {
   listSyntheticActiveSnapshots,
@@ -45,7 +45,12 @@ function noDuplicates<T>(values: readonly T[]): boolean {
 
 export const SearchPlayersInput = z.strictObject({
   snapshotId: SnapshotIdField.optional(),
-  roleId: z.string().min(1).max(64).optional().describe('Only players whose position fits this role.'),
+  roleId: z
+    .string()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('Only players whose position fits this role. Without a snapshotId, the newest snapshot of a season the role supports is used.'),
   query: z.string().trim().min(1).max(80).optional().describe('Case-insensitive match on the display name.'),
   minMinutes: z.int().min(0).max(10000).optional(),
   limit: z.int().min(1).max(50).default(20),
@@ -208,12 +213,37 @@ async function ensurePrincipal(deps: ToolDeps): Promise<void> {
   await requirePrincipal(deps.db, deps.ctx);
 }
 
-/** Explicit snapshot ids are validated strictly. Without one, the newest active synthetic snapshot is used. */
-async function resolveSnapshot(deps: ToolDeps, snapshotId: string | undefined): Promise<LoadedSnapshot> {
-  if (snapshotId !== undefined) return deps.cache.load(snapshotId);
-  const [newest] = await listSyntheticActiveSnapshots(deps.db);
-  if (!newest) throw new ToolError('no_active_snapshot', 'no active synthetic snapshot is available');
-  return deps.cache.load(newest.id);
+/**
+ * Snapshot resolution (TDD §4.2 step 2, PRD season rules).
+ *
+ * - An explicit `snapshotId` is loaded and validated strictly. If a `roleId` is also given, the role must support
+ *   that snapshot's season, otherwise the call is refused. Nothing is switched silently.
+ * - Without a `snapshotId`, the candidates are the active synthetic snapshots, newest activation first. When a
+ *   `roleId` is given, only snapshots whose season the role supports are candidates. The first candidate is loaded
+ *   with the same strict validation as an explicit id. An invalid candidate is an error, not a reason to fall back
+ *   to an older snapshot, so a season or validity problem is never hidden.
+ * - Without a `roleId`, the newest active synthetic snapshot is used, as before.
+ */
+async function resolveSnapshot(deps: ToolDeps, snapshotId: string | undefined, roleId?: string): Promise<LoadedSnapshot> {
+  if (snapshotId !== undefined) {
+    const loaded = await deps.cache.load(snapshotId);
+    if (roleId !== undefined) resolveRole(deps.roles, roleId, loaded.seasonCode);
+    return loaded;
+  }
+
+  const role = roleId === undefined ? undefined : resolveRoleDefinition(deps.roles, roleId);
+  const active = await listSyntheticActiveSnapshots(deps.db);
+  for (const candidate of active) {
+    if (role === undefined) return deps.cache.load(candidate.id);
+    const season = await findSeasonById(deps.db, candidate.seasonId);
+    if (season && (role.supportedSeasons as readonly string[]).includes(season.code)) {
+      return deps.cache.load(candidate.id);
+    }
+  }
+  if (role !== undefined) {
+    throw new ToolError('role_unavailable', `no active synthetic snapshot supports role ${role.id}`);
+  }
+  throw new ToolError('no_active_snapshot', 'no active synthetic snapshot is available');
 }
 
 function findPlayer(loaded: LoadedSnapshot, playerId: string): PlayerRecord {
@@ -242,11 +272,16 @@ async function displayNames(db: Db, playerIds: readonly string[]): Promise<Map<s
   return names;
 }
 
-function resolveRole(roles: readonly RoleDefinition[], roleId: string, seasonCode: string): RoleDefinition {
+function resolveRoleDefinition(roles: readonly RoleDefinition[], roleId: string): RoleDefinition {
   const role = roles.find((r) => r.id === roleId);
   if (!role || role.status === 'disabled') {
     throw new ToolError('role_unavailable', `role ${roleId} is not available for scouting`);
   }
+  return role;
+}
+
+function resolveRole(roles: readonly RoleDefinition[], roleId: string, seasonCode: string): RoleDefinition {
+  const role = resolveRoleDefinition(roles, roleId);
   if (!(role.supportedSeasons as readonly string[]).includes(seasonCode)) {
     throw new ToolError('role_unavailable', `role ${roleId} does not support season ${seasonCode}`);
   }
@@ -320,7 +355,7 @@ function readMetric(loaded: LoadedSnapshot, player: PlayerRecord, key: string) {
 
 export async function searchPlayers(deps: ToolDeps, args: SearchPlayersArgs) {
   await ensurePrincipal(deps);
-  const loaded = await resolveSnapshot(deps, args.snapshotId);
+  const loaded = await resolveSnapshot(deps, args.snapshotId, args.roleId);
   const role = args.roleId === undefined ? undefined : resolveRole(deps.roles, args.roleId, loaded.seasonCode);
   const names = await displayNames(deps.db, loaded.mapped.players.map((p) => p.playerId));
 

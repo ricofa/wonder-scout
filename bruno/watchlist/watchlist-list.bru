@@ -1,0 +1,23 @@
+meta {
+  name: Watchlist list
+  type: http
+  seq: 21
+  tags: [
+    llm
+  ]
+}
+
+get {
+  url: {{baseUrl}}/api/watchlist?limit=10&offset=0
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.entries: isArray
+}
