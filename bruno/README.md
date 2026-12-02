@@ -1,6 +1,6 @@
 # WonderScout API — Bruno collection
 
-Manual and CLI checks for the Hono API in `packages/api`. The collection covers health, Better Auth sessions and
+Manual and CLI checks for the Hono API in `apps/api`. The collection covers health, Better Auth sessions and
 identity (`/api/me`), scouting runs, watchlist CRUD, and negative and security cases.
 
 ## Layout
@@ -128,7 +128,7 @@ Set `SNAPSHOT_ID` in your shell to the id returned by the query above. For a run
 
 ## No-cost verification harness (test-only)
 
-`packages/api/test/bruno-harness/server.ts` serves the real Hono API on the **isolated `_test` database**, with
+`apps/api/test/bruno-harness/server.ts` serves the real Hono API on the **isolated `_test` database**, with
 ScriptedModel as the Agent. The whole collection, including the `llm`-tagged live flow, runs against it with **zero paid
 model calls**. It is test-only tooling, never part of the shipped API.
 
@@ -155,7 +155,7 @@ TEST_DATABASE_URL="$(set -a; . ./.env; set +a; node -e 'const u=new URL(process.
   pnpm --filter @wonderscout/api run bruno:harness
 ```
 
-The script compiles `test/bruno-harness` with `tsconfig.harness.json` into `packages/api/.harness-build/` (git-ignored)
+The script compiles `test/bruno-harness` with `tsconfig.harness.json` into `apps/api/.harness-build/` (git-ignored)
 and starts it on port 3100. Its first output line is JSON with `event: "ready"` and the `snapshotId` to use. Stop it
 with Ctrl+C.
 

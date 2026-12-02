@@ -16,7 +16,8 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { createDb } from '@wonderscout/db';
@@ -47,9 +48,9 @@ const config = loadConfig({
   API_SIGN_IN_MAX_ATTEMPTS: process.env['API_SIGN_IN_MAX_ATTEMPTS'] ?? '1000',
 });
 
-// The runner's default MCP path is relative to its own file, which differs in the compiled harness layout. Pass the
-// built stdio server explicitly. The script runs from packages/api, so this is ../mcp-server/dist/stdio.js.
-const mcpEntryPath = resolve(process.cwd(), '../mcp-server/dist/stdio.js');
+// Pass the built stdio server explicitly, resolved through the workspace package rather than the working directory, so
+// the harness runs the same way from any folder and from its compiled output location.
+const mcpEntryPath = join(dirname(createRequire(import.meta.url).resolve('@wonderscout/mcp-server')), 'stdio.js');
 if (!existsSync(mcpEntryPath)) {
   throw new Error(`MCP stdio server is not built at ${mcpEntryPath}; run pnpm --filter @wonderscout/mcp-server run build`);
 }
