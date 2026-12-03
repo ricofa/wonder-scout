@@ -297,6 +297,27 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Why kept:** Sections are short and single-topic, so each retrieved passage is directly citable. Recall@5 on the frozen 24-query eval is 1.000. Merging sections to reach 300 tokens would mix roles and weaken the role filter.
 - **Risk:** Short chunks can lose context a longer chunk would carry. Revisit if the frozen eval drops below 0.85 or a reviewed answer cites a passage out of context.
 
+## TD-27 Watchlist empty-state test flakes under full-suite load
+
+- **Priority:** P3
+- **Status:** Open
+- **Context:** `apps/web/src/features/watchlist/WatchlistPage.test.tsx` ("shows an empty state with a route to History when nothing is saved") failed once in a full `pnpm verify` run. The DOM showed the page heading but not the empty-state heading when the default 1 s `findByRole` timeout expired. The same file passed 3/3 in isolation, and the next full `pnpm verify` run passed (exit 0, 0 skip lines).
+- **Consequences:** A red `pnpm verify` can occur without a code change, which weakens the gate.
+- **Acceptance criteria:** Identify why the empty state renders late under load (async load path or test mock), fix it in code or in the test's wait, and show repeated full-suite passes.
+
+## TD-28 Three cited external sources do not fully support the corpus claims
+
+- **Priority:** P2
+- **Status:** Open (owner decision needed; no corpus change made)
+- **Context:** Read-only check of the 4 unique external URLs cited by 3 documents (Prompt 22 closure follow-up, 2026-12-03):
+  - `dataglossary.wyscout.com/progressive_pass`: accessible; thresholds 30 m / 15 m / 10 m match `metric-glossary.md`. Supported.
+  - `dataglossary.wyscout.com/pass_to_penalty_area`: accessible; definition matches. Supported.
+  - `github.com/nlbair/openplay`: accessible; README describes 2025/26 Premier League events and expanded minutes, matching `schema-field-dictionary.md`. Not confirmed: the `data-v0.1.0` release is not shown on the fetched page. LICENSE exists; its name is not visible.
+  - `github.com/vaastav/Fantasy-Premier-League`: accessible, but the README says weekly updates stopped after the 2024-25 season. The corpus claims this source provides 2025-26 and 2026-27 data (`schema-field-dictionary.md`, `season-coverage-limitations.md`). The source does not support that. The claim that the FPL code is the only cross-season key, and that the FPL id is never a player key, is not in the source.
+  - Licences of all three sources are unverified (blocker B1 remains open). Wyscout pages state no terms.
+- **Consequences:** The 2026-27 season limits and the cross-season key rule rest on a claim the cited source contradicts or does not make. Retrieval may return it as sourced methodology.
+- **Acceptance criteria:** Owner decides per claim: correct the claim or find a source that supports it. Any corpus edit bumps the version and re-pins the fingerprint, with owner approval.
+
 ## Evidence log
 
 | Date | Item | Evidence |
@@ -387,3 +408,4 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 21: integrated journey | One browser journey on the no-cost harness (ScriptedModel, origin 5174): register, Discover run, Shortlist save and compare selection, Dossier with readable breadcrumb, Watchlist and reopen, History and reopen. Exactly one run and two scripted model calls; read-only navigation made none. `e2e/integration/discover-shortlist.spec.ts` "Integrated MVP journey" passed. |
 | 2026-12-03 | Prompt 21: verification | `pnpm verify` exit 0 with `.env` loaded by name, `TEST_DATABASE_URL` on `_test`. Web unit/component 131/131. Stubbed `scouting.spec.ts` and `smoke.spec.ts` 43/43 on matched origin after the breadcrumb change. |
 | 2026-12-03 | Prompt 21: MVP acceptance status | Met by existing evidence: Login, Discover, Shortlist, Dossier, Compare, Watchlist, History (browser and integrated journey); ownership and signed-out refusal; loading, empty, error and abstention states; dark and light contrast and phone-width overflow (smoke); WCAG AA on login, Discover and shortlist (axe); synthetic-data notice on Discover; legacy assessment labels (Prompt 18 evidence). Open: TD-22 to TD-25 (accepted MVP limitations); TD-20 (AI assessment quality not revalidated). |
+| 2026-12-03 | Source verification (read-only) | 4 unique external URLs checked by fetch, no corpus change. Wyscout definitions supported. OpenPlay accessible, release tag not shown, licence name not visible. FPL repo states no updates after 2024-25, contradicting the 2026-27 claim (TD-28). Watchlist empty-state test flake recorded (TD-27). Prior `pnpm verify` runs reused as evidence; none re-run. |
