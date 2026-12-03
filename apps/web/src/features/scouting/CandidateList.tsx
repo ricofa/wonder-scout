@@ -1,7 +1,9 @@
+import { Link } from '@tanstack/react-router';
 import { type CandidateView } from '@wonderscout/shared';
 import { Alert } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
+import { MAX_COMPARE } from '../compare/compare-model';
 import { formatMeasure } from './labels';
 
 /**
@@ -9,20 +11,27 @@ import { formatMeasure } from './labels';
  * engine values in the same order, from the same array, so the two views cannot disagree.
  */
 export function CandidateTable({
+  runId,
   candidates,
   limit,
   outcome,
   loading,
   error,
   onRetry,
+  selectedIds,
+  onToggleSelect,
 }: {
+  runId: string;
   candidates: CandidateView[];
   limit: number | null;
   outcome: 'candidates_found' | 'insufficient_evidence' | 'role_not_supported' | null;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
+  selectedIds: readonly string[];
+  onToggleSelect: (playerId: string) => void;
 }) {
+  const selectionFull = selectedIds.length >= MAX_COMPARE;
   if (loading) return <p role="status" className="text-sm text-muted-foreground">Loading candidates…</p>;
   if (error) {
     return (
@@ -64,6 +73,20 @@ export function CandidateTable({
           {candidates.length < 3 ? ' Fewer than three candidates met these criteria.' : ''} Measured by the engine; fit
           is a ranking aid, not a probability.
         </p>
+        <p className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+          <span>
+            {selectedIds.length} of {MAX_COMPARE} selected for comparison.
+          </span>
+          {selectedIds.length > 0 ? (
+            <Link
+              to="/compare"
+              search={{ runId, players: selectedIds.join(',') }}
+              className="font-medium underline-offset-4 hover:underline"
+            >
+              Compare selected
+            </Link>
+          ) : null}
+        </p>
       </div>
 
       <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
@@ -71,6 +94,7 @@ export function CandidateTable({
           <caption className="sr-only">Ranked candidates with measured facts</caption>
           <thead className="bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
+              <th scope="col" className="px-3 py-2 font-medium">Compare</th>
               <th scope="col" className="px-3 py-2 font-medium">Rank</th>
               <th scope="col" className="px-3 py-2 font-medium">Player</th>
               <th scope="col" className="px-3 py-2 font-medium">Age</th>
@@ -83,8 +107,18 @@ export function CandidateTable({
           <tbody>
             {candidates.map((candidate) => (
               <tr key={candidate.playerId} className="border-t border-border">
+                <td className="px-3 py-3">
+                  <CompareCheckbox
+                    candidate={candidate}
+                    checked={selectedIds.includes(candidate.playerId)}
+                    disabled={selectionFull && !selectedIds.includes(candidate.playerId)}
+                    onToggle={onToggleSelect}
+                  />
+                </td>
                 <td className="px-3 py-3 tabular-nums">{candidate.rank}</td>
-                <td className="max-w-[16rem] break-words px-3 py-3 font-medium">{candidate.displayName ?? 'Name unavailable'}</td>
+                <td className="max-w-[16rem] break-words px-3 py-3 font-medium">
+                  <DossierLink runId={runId} candidate={candidate} />
+                </td>
                 <td className="px-3 py-3 tabular-nums">{formatMeasure(candidate.age, 0)}</td>
                 <td className="px-3 py-3">{candidate.position ?? 'N/A'}</td>
                 <td className="px-3 py-3 tabular-nums">{formatMeasure(candidate.minutesPlayed, 0)}</td>
@@ -101,11 +135,19 @@ export function CandidateTable({
       <ol aria-label="Ranked candidates with measured facts" className="flex flex-col gap-3 md:hidden">
         {candidates.map((candidate) => (
           <li key={candidate.playerId} className="flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3">
-            <div className="flex min-w-0 items-start gap-2">
-              <span className="shrink-0 text-sm tabular-nums text-muted-foreground">Rank {candidate.rank}</span>
-              <p className="min-w-0 break-words font-medium [overflow-wrap:anywhere]">
-                {candidate.displayName ?? 'Name unavailable'}
-              </p>
+            <div className="flex min-w-0 items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-col">
+                <span className="text-sm tabular-nums text-muted-foreground">Rank {candidate.rank}</span>
+                <p className="min-w-0 break-words font-medium [overflow-wrap:anywhere]">
+                  <DossierLink runId={runId} candidate={candidate} />
+                </p>
+              </div>
+              <CompareCheckbox
+                candidate={candidate}
+                checked={selectedIds.includes(candidate.playerId)}
+                disabled={selectionFull && !selectedIds.includes(candidate.playerId)}
+                onToggle={onToggleSelect}
+              />
             </div>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
               <div>
@@ -135,6 +177,46 @@ export function CandidateTable({
         ))}
       </ol>
     </section>
+  );
+}
+
+function DossierLink({ runId, candidate }: { runId: string; candidate: CandidateView }) {
+  return (
+    <Link
+      to="/players/$playerId"
+      params={{ playerId: candidate.playerId }}
+      search={{ runId }}
+      className="break-words underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {candidate.displayName ?? 'Name unavailable'}
+    </Link>
+  );
+}
+
+function CompareCheckbox({
+  candidate,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  candidate: CandidateView;
+  checked: boolean;
+  disabled: boolean;
+  onToggle: (playerId: string) => void;
+}) {
+  const name = candidate.displayName ?? 'this candidate';
+  return (
+    <label className="inline-flex items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="size-4 accent-primary"
+        checked={checked}
+        disabled={disabled}
+        onChange={() => onToggle(candidate.playerId)}
+      />
+      <span className="sr-only md:not-sr-only">{disabled ? `Compare, limit reached` : 'Compare'}</span>
+      <span className="sr-only">{`Compare ${name}`}</span>
+    </label>
   );
 }
 

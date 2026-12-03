@@ -82,6 +82,8 @@ export const CandidateViewSchema = z.strictObject({
   rank: z.int().min(1),
   playerId: z.uuid(),
   displayName: z.string().nullable(),
+  /** Team of the run's season and snapshot, from the stored stat row. Null when no row records a team. */
+  teamName: z.string().nullable(),
   age: z.int().nullable(),
   position: z.string().nullable(),
   minutesPlayed: z.number().nullable(),
@@ -90,6 +92,27 @@ export const CandidateViewSchema = z.strictObject({
   coverage: z.unknown(),
 });
 export type CandidateView = z.infer<typeof CandidateViewSchema>;
+
+/**
+ * One season-scoped row of a player's history. Rows are never pooled or trended here: each keeps its own season,
+ * snapshot and minutes. `positionGroup` is the stored group, not a tactical position.
+ */
+export const HistoricalSeasonSchema = z.strictObject({
+  seasonCode: z.string(),
+  snapshotId: z.uuid(),
+  teamName: z.string().nullable(),
+  positionGroup: z.enum(['GK', 'DEF', 'MID', 'FWD']).nullable(),
+  minutes: z.int().nonnegative(),
+});
+export type HistoricalSeason = z.infer<typeof HistoricalSeasonSchema>;
+
+/** A candidate of one run, with the context the Dossier needs. The AI assessment is read from the run status. */
+export const PlayerDossierSchema = z.strictObject({
+  run: RunSummarySchema,
+  candidate: CandidateViewSchema,
+  historicalSeasons: z.array(HistoricalSeasonSchema),
+});
+export type PlayerDossier = z.infer<typeof PlayerDossierSchema>;
 
 /** What `POST /api/scouting/runs` returns: accepted while the run is still being created, otherwise the outcome. */
 export const SubmitRunResponseSchema = z.strictObject({

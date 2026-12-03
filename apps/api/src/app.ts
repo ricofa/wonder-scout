@@ -11,6 +11,7 @@ import {
   getAssessmentForPrincipal,
   getRunForPrincipal,
   getScoutingCatalog,
+  getPlayerDossierForPrincipal,
   getRunStatusForPrincipal,
   isUuid,
   listRunsForPrincipal,
@@ -266,6 +267,12 @@ export function createApp(options: AppOptions) {
     const runId = requireUuid(c.req.param('runId'));
     const detail = await getRunForPrincipal(db, principalOf(c), runId);
     return ok(c, detail.candidates);
+  });
+
+  app.get('/api/scouting/runs/:runId/players/:playerId', requireSession, async (c) => {
+    const runId = requireUuid(c.req.param('runId'));
+    const playerId = requireUuid(c.req.param('playerId'));
+    return ok(c, await getPlayerDossierForPrincipal(db, principalOf(c), runId, playerId));
   });
 
   app.get('/api/scouting/runs/:runId/assessment', requireSession, async (c) => {

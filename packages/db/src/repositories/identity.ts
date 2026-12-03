@@ -173,6 +173,12 @@ export async function findDataSourceById(db: Db, id: string): Promise<DataSource
 }
 
 /** Players by id, in one query. Missing ids are simply absent from the result. */
+/** Team records for the given ids. Read-only; unknown ids are simply absent from the result. */
+export async function listTeamsByIds(db: Db, ids: readonly string[]): Promise<Team[]> {
+  if (ids.length === 0) return [];
+  return db.select().from(teams).where(inArray(teams.id, [...ids]));
+}
+
 export async function listPlayersByIds(db: Db, ids: readonly string[]): Promise<Player[]> {
   if (ids.length === 0) return [];
   return db.select().from(players).where(inArray(players.id, [...ids]));

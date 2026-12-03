@@ -4,8 +4,10 @@ import {
   CatalogResponseSchema,
   RunStatusSchema,
   RunSummarySchema,
+  PlayerDossierSchema,
   SubmitRunResponseSchema,
   type CandidateView,
+  type PlayerDossier,
   type CatalogResponse,
   type RunStatus,
   type RunSummary,
@@ -21,6 +23,7 @@ export const scoutingKeys = {
   runs: ['scouting', 'runs'] as const,
   run: (runId: string) => ['scouting', 'run', runId] as const,
   candidates: (runId: string) => ['scouting', 'run', runId, 'candidates'] as const,
+  dossier: (runId: string, playerId: string) => ['scouting', 'run', runId, 'player', playerId] as const,
 };
 
 /** Parses a response against its shared contract. A mismatch is an error, never a silent render of unknown data. */
@@ -52,6 +55,12 @@ export async function fetchRunCandidates(runId: string): Promise<CandidateView[]
   return parseContract(z.array(CandidateViewSchema), raw);
 }
 
+/** Read-only dossier of one candidate. It never starts an Agent run; the AI text is the stored assessment from the status. */
+export async function fetchPlayerDossier(runId: string, playerId: string): Promise<PlayerDossier> {
+  const raw = await apiRequest<unknown>(`/api/scouting/runs/${runId}/players/${playerId}`, { retries: 1 });
+  return parseContract(PlayerDossierSchema, raw);
+}
+
 /**
  * Creates or replays a run. Only the submit path calls this, and never automatically: retries go through
  * `submitScoutingRun`, which reuses the idempotency key and payload.
@@ -67,4 +76,11 @@ export function useCatalogQuery() {
 
 export function useRecentRunsQuery() {
   return useQuery({ queryKey: scoutingKeys.runs, queryFn: () => fetchRecentRuns(10) });
+}
+
+export function usePlayerDossierQuery(runId: string, playerId: string) {
+  return useQuery({
+    queryKey: scoutingKeys.dossier(runId, playerId),
+    queryFn: () => fetchPlayerDossier(runId, playerId),
+  });
 }

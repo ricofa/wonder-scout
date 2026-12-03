@@ -11,13 +11,17 @@ import { AssessmentPanel } from './AssessmentPanel';
 import { CandidateTable } from './CandidateList';
 import { isNetworkFailure, isRunNotVisible, isSessionExpired, pollDelayMs, pollFailureMessage } from './scouting-logic';
 import { usePollWindow } from './poll-window';
+import { MAX_COMPARE } from '../compare/compare-model';
 import { formatDate, formatMeasure, formatSeasonCode, outcomeLabel, RUN_STATUS_LABEL } from './labels';
 
 interface RunShortlistPageProps {
   runId: string;
+  /** Players chosen for comparison, from the URL. At most three; the Compare route checks them against the run. */
+  selectedIds: string[];
+  onSelectedChange: (ids: string[]) => void;
 }
 
-export function RunShortlistPage({ runId }: RunShortlistPageProps) {
+export function RunShortlistPage({ runId, selectedIds, onSelectedChange }: RunShortlistPageProps) {
   const catalog = useCatalogQuery();
   // The polling window starts when this page opens (or when the person asks to check again), not when the run began.
   const windowStartedAt = useRef(Date.now());
@@ -145,6 +149,9 @@ export function RunShortlistPage({ runId }: RunShortlistPageProps) {
 
       {status.run.runStatus === 'completed' ? (
         <CandidateTable
+          runId={runId}
+          selectedIds={selectedIds}
+          onToggleSelect={(playerId) => onSelectedChange(toggleSelection(selectedIds, playerId))}
           candidates={candidates}
           limit={criteria?.limit ?? null}
           outcome={status.run.scoutingOutcome}
@@ -159,6 +166,13 @@ export function RunShortlistPage({ runId }: RunShortlistPageProps) {
       ) : null}
     </PageShell>
   );
+}
+
+/** Adds or removes one player. A fourth player is refused, so the selection never exceeds the comparison limit. */
+export function toggleSelection(current: readonly string[], playerId: string): string[] {
+  if (current.includes(playerId)) return current.filter((id) => id !== playerId);
+  if (current.length >= MAX_COMPARE) return [...current];
+  return [...current, playerId];
 }
 
 function PageShell({
