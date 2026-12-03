@@ -32,6 +32,7 @@
     "@wonderscout/rag": "workspace:*",
     "@wonderscout/scouting-service": "workspace:*",
     "@wonderscout/scouting-workflow": "workspace:*",
+    "@wonderscout/shared": "workspace:*",
     "better-auth": "1.7.25",
     "hono": "4.13.19",
     "zod": "4.6.7"

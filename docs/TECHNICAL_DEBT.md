@@ -1,0 +1,316 @@
+# Technical debt register
+
+Each item has a priority, a status, a target milestone and acceptance criteria. An item is marked **Resolved** only when its acceptance criteria are met and the evidence is recorded below it.
+
+Priorities: **P1** blocks a release or hides a safety property · **P2** weakens a guarantee or slows delivery · **P3** tidiness.
+
+---
+
+## TD-01 Qdrant test environment enforcement
+
+- **Priority:** P1
+- **Status:** Open
+- **Target milestone:** Prompt 19 (before any real-model browser verification)
+- **Context:** Qdrant-backed tests need `QDRANT_URL` and `QDRANT_API_KEY`. Without them the suite must fail loudly or skip with a visible reason, never pass silently.
+- **Acceptance criteria:**
+  - The sequential workspace regression fails when the Qdrant variables are absent, or reports each skip with its reason.
+  - Required variables are exported from `.env` by name, without exporting the whole file.
+  - The regression report shows zero unintended skips.
+- **Evidence (Prompt 18B, 2026-12-02):** Variables were loaded by name through the scratchpad helper, never printed. The sequential `pnpm test` exited 0 with no skip lines in its log. The "fails when absent" criterion is not yet tested, so the item stays open.
+
+## TD-02 Browser-safe contracts
+
+- **Priority:** P2
+- **Status:** Resolved by Prompt 18
+- **Target milestone:** Prompt 18
+- **Context:** The web app previously had no safe way to share request and response shapes with the API without importing server code.
+- **Resolution:** `@wonderscout/shared` holds browser-safe zod schemas for the catalog, run summaries, run status, candidates, submission responses and verified assessments. Both the API and the web app import from it.
+- **Acceptance criteria:**
+  - The web app imports no server-only package. **Met:** the shared package has no database or model dependency.
+  - Contract parse failures surface as errors, not as rendered unknown data. **Met:** `parseContract` maps a mismatch to `ApiError(502, 'invalid_response')`.
+  - Shared schema tests pass. **Met:** 14/14.
+- **Residual:** Schemas for the older run list endpoint are looser than the new ones. Tighten them in a later prompt.
+
+## TD-03 Normal API positive sign-in verification after relocation
+
+- **Priority:** P1
+- **Status:** Resolved (Prompt 18C, 2026-12-03). The owner signed in through the normal API and submitted one investigation.
+- **Target milestone:** Prompt 18 verification run (owner dev account needed)
+- **Context:** The Hono API moved under `apps/api` in Prompt 17. The positive sign-in path has been exercised by the Playwright auth tests, but not against a freshly started normal (non-harness) API as part of this prompt's verification.
+- **Acceptance criteria:**
+  - A normal API startup accepts a registration and a sign-in with a generated account.
+  - The `/api/auth/get-session` response for that session is recorded without the token.
+  - No paid model call is made.
+- **Evidence (Prompt 18B, 2026-12-02):** A normal API on port 3000 with default limits (no override) returned `GET /api/health` 200 and `GET /api/scouting/catalog` 401 without a session. CORS allowed `http://localhost:5173` and sent no allow-origin header for a foreign origin. Positive sign-in was **not verified**: the prompt allows it only with an existing owner dev account, and none was provided.
+- **Owner decision (2026-12-03):** Positive sign-in is deferred to manual owner testing in Prompt 18C. No new development account is created.
+- **Acceptance (2026-12-03):** The owner's manual sign-in through the normal API succeeded and produced run `2803f7f0-17eb-4f87-9351-3c81c0008e80` under the owner's account. Two differences from the original criteria, recorded for the reviewer: the account is the owner's, not a generated one, and `/api/auth/get-session` was not recorded because the session token must not be read or printed in this pass.
+
+## TD-04 Hover-state contrast verification
+
+- **Priority:** P2
+- **Status:** Open
+- **Target milestone:** Prompt 19
+- **Context:** Hover and focus styles on buttons and table rows have not been checked against the WCAG 2.2 AA contrast ratio in both themes. The axe scan covers resting states only.
+- **Acceptance criteria:**
+  - Hover and focus colours for primary and secondary buttons, table rows and links meet 4.5:1 for text and 3:1 for focus indicators in dark and light themes.
+  - Results are recorded in the design check report.
+
+## TD-05 TDD package inventory differences
+
+- **Priority:** P3
+- **Status:** Open
+- **Target milestone:** Prompt 19
+- **Context:** The packages in the workspace do not match the package list in the TDD. Some packages are named differently and some are not yet created.
+- **Acceptance criteria:**
+  - Each TDD package has a matching workspace package, or a recorded decision that it is deferred.
+
+## TD-06 Hand-written shadcn-style primitives
+
+- **Priority:** P3
+- **Status:** Open
+- **Target milestone:** Later, after the design system stabilises
+- **Context:** UI primitives such as `Card`, `Button` and `Alert` are hand-written in the shadcn style rather than generated. They have no independent test suite.
+- **Acceptance criteria:**
+  - Each primitive has a rendering test for its variants, or a recorded decision to rely on component tests of its callers.
+
+## TD-07 Missing automated CI gate
+
+- **Priority:** P1
+- **Status:** Open
+- **Target milestone:** Before the first external pilot
+- **Context:** The verification sequence in this prompt is run by hand. Nothing runs it on each change.
+- **Acceptance criteria:**
+  - A CI workflow runs frozen install, workspace build, typecheck, sequential regression with the required environment, web unit tests and Playwright on each pull request.
+  - The workflow fails on any unintended skip.
+
+## TD-08 Coverage-insufficient catalog branch has no endpoint-level test
+
+- **Priority:** P2
+- **Status:** Resolved (Prompt 18B, 2026-12-03). Endpoint test 4/4 against an isolated database; frontend test 8/8.
+- **Target milestone:** Prompt 18B
+- **Context:** The catalog's branch for a season with too little peer data for a role had no automated test.
+- **Resolution so far:**
+  - `verdictForOutcome` in `packages/scouting-service/src/catalog.ts` maps any non-`recommended` engine outcome to `available: false, reasonCode: 'insufficient_coverage'`, with a reason that contains no digits. `packages/scouting-service/test/catalog-coverage.test.ts` checks the mapping and runs the real `evaluateScouting` on an empty comparable pool.
+  - Endpoint test: `apps/api/test/catalog-insufficient-coverage.test.ts`. It creates its own `wonderscout_coverage_<id>_test` database, migrates it, and builds a three-players-per-position snapshot there. The catalog serves that snapshot through `GET /api/scouting/catalog`. Teardown runs `DROP DATABASE ... WITH (FORCE)`. The shared `wonderscout_test` is never touched. The snapshot stays active, and an active snapshot cannot be changed by a database trigger, so a teardown inside the shared database was not possible.
+  - Frontend: `DiscoverPanel.test.tsx` "keeps Run scouting disabled, with the server reason shown, when coverage is insufficient" passes. The role option is disabled, the server reason is shown, and a valid brief still sends no request.
+- **Acceptance criteria:**
+  - An API test asserts that the catalog reports the role as unavailable with the coverage reason. **Met:** `catalog-insufficient-coverage.test.ts` 4/4. The file also asserts that the reason has no digits and that thresholds stay at 900 and 20.
+  - Frontend submission stays disabled for insufficient coverage. **Met:** `DiscoverPanel.test.tsx` 8/8.
+- **Residual:** The test role can run `CREATE DATABASE` and `DROP DATABASE`: the run created `wonderscout_coverage_<id>_test`, and afterwards the database list held only `wonderscout_demo`, `wonderscout_dev` and `wonderscout_test`. The dev database was not touched.
+
+## TD-09 Discover has no minimum-minutes input
+
+- **Priority:** P3
+- **Status:** Open, deliberate
+- **Target milestone:** Decision needed from the owner
+- **Context:** Prompt 18 does not list a minimum-minutes input. The catalog serves the role's `minimumMinutes` (900 for both current roles), and the Discover panel displays it. The run summary carries `minMinutes` from the API, so an input can be added later without a schema change. Integration tests reach the insufficient-evidence result through the API with `minMinutes` 9000, because the form cannot set it.
+
+## TD-10 Smoke suite cannot run against the default sign-up limit
+
+- **Priority:** P2
+- **Status:** Resolved (Prompt 18B, 2026-12-03). The browser suite passes against the test-only harness; the normal API keeps its default limits.
+- **Target milestone:** Prompt 18B
+- **Context:** The stubbed Playwright smoke suite registers a fresh account in most tests. The default sign-up limit is 5 per hour (`API_SIGN_UP_MAX_ATTEMPTS`, `apps/api/src/config.ts`). Against a default-limit API, 9 of 33 stubbed tests fail with "Too many attempts. Wait a few minutes and try again." The default limit is a requirement, so it is not changed for the suite.
+- **Acceptance criteria:**
+  - The smoke suite passes against a default-limit API, or the suite uses fewer registrations, or a separate, documented test-only limit exists that never reaches the normal API.
+- **Evidence (Prompt 18B, 2026-12-02):** Default-limit run: 24 passed, 9 failed with the rate-limit message. The override run (`API_SIGN_UP_MAX_ATTEMPTS=200`, `API_SIGN_IN_MAX_ATTEMPTS=200`, environment only, stopped afterwards): 33/33 passed.
+- **Fix (2026-12-03):** `apps/web/playwright.config.ts` starts the no-cost harness on port 3100 (its own test-only limits, 1000 by default) and points the Vite dev server at it through `VITE_API_BASE_URL`. `e2e/scouting.spec.ts` stubs `localhost:3100` to match. The normal API and its production defaults are unchanged (`apps/api/src/config.ts`: sign-in 10, sign-up 5 per hour, verified in git), and nothing is written to `.env`. Separate authentication rate-limit enforcement tests remain in `apps/api/test/auth.test.ts` and `auth-hardening.test.ts`.
+- **Acceptance (2026-12-03):** the default Playwright run against the harness passes 33/33. Criterion 3 is met: a separate, documented test-only limit exists and never reaches the normal API.
+
+---
+
+## TD-11 Assessment narrative contains mixed-language and incomplete text
+
+- **Priority:** P1
+- **Status:** Mitigated in Prompt 18D; root cause still open
+- **Target milestone:** Before Prompt 18 merge
+- **Context:** Run `2803f7f0-17eb-4f87-9351-3c81c0008e80`, candidate rank 1, summary ends "His assist总数" (400 characters, the NoDigits cap). The shared schema had no language or completeness check.
+- **Phase D change:** `checkSummary` in `packages/scouting-workflow/src/narrative.ts` refuses any summary with a non-Latin letter (`narrative_language`) or without a final sentence stop (`narrative_incomplete`). The Agent instructions now ask for English, complete sentences. Refusal leaves the deterministic shortlist unchanged.
+- **Root cause (not established):** The trace shows 2 model turns and 1,495 output tokens in total. Per-call output tokens and the finish reason are not known. Aggregate tokens do not show truncation. Phase D records `anvia.finish_reason` and `anvia.provider_finish_reason` on a `scouting.agent_finish` span, so the next real run will show them. Do not change `PRODUCTION_MAX_TOKENS` (1500) without that evidence.
+- **Remaining limits:** The check is lexical. It cannot see a sentence that is complete and English but meaningless. Mixed-script names are refused too.
+- **Acceptance criteria:**
+  - Finish reason of the Phase C turn recorded from the Lens trace (see TD-15). Still open.
+  - Regression: `test/narrative-evals.test.ts` (mixed-language and incomplete cases, Phase C fixture) passes.
+
+## TD-12 Comparative claims contradict the stored numbers
+
+- **Priority:** P1
+- **Status:** Partly resolved in 18D final closure. Cross-player comparison wording is still refused, but the vocabulary is narrowed so football terms are not caught (see TD-13). Measured comparisons are now shown when validation fails (TD-18). Real-model run e1ac66b6 produced comparative wording in 3 of 4 summaries before this narrowing; that run is not re-checked here.
+- **Target milestone:** Before Prompt 18 merge
+- **Context:** Every numeric claim matched the engine (16/16). The prose comparisons were wrong: assists were not led by rank 2 (rank 4 has 10 against 9), and through balls were not joint-highest at 12 (rank 3 has 26).
+- **Phase D change:**
+  - `checkSummary` refuses comparative wording (`comparative_unverified`), so no comparison is accepted in free text.
+  - `computeComparisons` in `validate.ts` computes highest and lowest per metric from the engine evidence of the whole shortlist, not from the Agent's claims. The web panel renders them under "Measured comparisons", labelled as computed.
+  - 18D closure: a metric is compared only when every shortlisted player has a finite value, all values share one normalisation (per-90 and rate-as-delivered are never mixed), and the values differ. Ties list every player holding the extreme value. Each row states its basis and player count (`candidateCount` ≥ 2). Partial coverage is omitted, never shown as a shortlist fact.
+  - The stored schema gained `basis`, `candidateCount` and `playerIds`. Rows stored before this field parse as an empty list (checked on the four legacy rows; no history was modified).
+  - The Phase C fixture asserts the true per-90 highest and lowest (assists: P4 ≈ 1.0 highest, P3 ≈ 0.354 lowest; through balls: P3 ≈ 2.30 highest, P1 ≈ 1.0 lowest).
+- **Limit:** The rule refuses comparison wording between players, including a correct one. This is intentional: the Agent cannot be shown to have compared correctly. Comparisons are computed only for metrics every shortlisted player has. Lexicon and checks now live in `@wonderscout/shared` (`assessment-checks.ts`) and are used by the workflow and the read path.
+- **Acceptance criteria:** Met by `test/narrative-evals.test.ts` (incorrect highest-assists and joint-highest through-balls cases refused; per-90 full-shortlist comparisons, ties, missing values, mixed normalisation, NaN, all-equal and minimum-two cases asserted). `AssessmentPanel.test.tsx` asserts the rendered basis and player count.
+
+## TD-13 Narrative makes spatial, tempo and teammate-finishing claims the data cannot support
+
+- **Priority:** P2
+- **Status:** Partly resolved in 18D final closure (narrowed lexical rule; semantic grounding open, see TD-20)
+- **Target milestone:** Prompt 18D scope (brought forward from Prompt 19 by the owner's request)
+- **Context:** The stored data has no spatial, tempo, efficiency, teammate-finishing or causal fields. The Phase C narratives used them (zone, "lower-tempo, higher-efficiency", "without equivalent conversion by teammates", "because teammates did not finish").
+- **Phase D change:** `checkSummary` refuses words for spatial zones, tempo, efficiency, conversion, teammates and causes (`unsupported_claim`). The Agent instructions forbid those topics.
+- **Final closure change:** Narrowed so that football wording is accepted: "behind the defence", "ahead of the back line", "lead the line", "top of the box", "most of the time" and "more than 900 minutes" no longer match. Removed bare `space`, `top`, `bottom`, `more`, `less`, `best`, `equal`, `profile`, `style` and `teammate` from the match lists; `tempo` and `pace` still match as unsupported claims. Kept: known wrong claims (highest/joint-highest/leads/than-comparisons, lower-tempo, higher-efficiency, half-spaces, teammate finishing, causal). Each diagnostic names the matched vocabulary term only (TD-17). Pinned by `narrative-evals.test.ts` and `assessment-checks.test.ts`.
+- **Phase B evidence:** In run e1ac66b6 the lexical rules fired on 3 summaries (`unsupported_claim` and `comparative_unverified`). The offending phrases are not known because the text is not retained (TD-17). Whether the hits were real or false positives is unverifiable from stored data.
+- **Remaining limits:** This is a word list. A paraphrase that avoids the listed words is not caught. Whether a sentence is supported by the numbers is a semantic question no deterministic check answers. Real-model revalidation is needed before this is trusted.
+- **Acceptance criteria:** Met for the listed vocabulary by the Phase C regression cases. Semantic grounding remains open.
+
+## TD-14 Limitations contradict the engine evidence
+
+- **Priority:** P2
+- **Status:** Partly resolved in Prompt 18D (normalisation only)
+- **Target milestone:** Prompt 18D scope
+- **Context:**
+  - Limitation 1 said the counts "cannot be normalised". Every claimed metric carries `normalization: per90` in the stored evidence.
+  - Limitation 2 said no age or date-of-birth evidence was retrieved. Age (18 to 20) is stored on the run result, and `dobEvidenceRef` is in the coverage data.
+- **Phase D change:**
+  - `checkLimitation` refuses a limitation that denies normalisation when every claimed value was normalised per 90 (`limitation_contradicts_evidence`). It refuses nothing if any normalisation is unknown.
+  - `derivedLimitations` adds an objective limitation when a claimed value is a rate measure that was not normalised.
+- **18D closure, age:** The engine's stored age is read from the persisted run result (`scouting_runs.result`) and passed into validation. `checkAgeLimitation` refuses a limitation that says age was missing or not retrieved (`limitation_contradicts_evidence`) only when every shortlisted candidate has a stored age. Other age wording is not checked.
+- **Still open, date of birth:** The DOB verification step cannot be checked: the stored candidate evidence does not carry a date of birth to compare with. A limitation that denies DOB evidence is not refused.
+- **Still open, wording:** The age check is limited to "missing / not retrieved / not available" phrasing. A paraphrase that contradicts the age data in other words is not caught.
+- **Phase B evidence:** Run 2d1c12fe (extra, see TD-19) was refused with two genuine `limitation_contradicts_evidence` reasons: one said age was missing although the engine recorded age for every candidate; one said values could not be normalised although all were per 90. Both are factual contradictions the validator is right to refuse.
+- **Acceptance criteria:** Normalisation case met by `test/narrative-evals.test.ts`. Age case met for missing-age wording (clean-limitation fixture fixed to be true; contradicting text refused). DOB case open.
+
+## TD-15 Lens trace telemetry is not readable from the app
+
+- **Priority:** P2
+- **Status:** Open (partial): owner-supplied telemetry recorded for 869610c7 only; finish reason still missing. Phase B: trace `00c69e0c3fbe63a760b0aabd1a673f90` is not readable by the app; the Lens `/traces/<id>` URL returns an HTML page without telemetry. Duration 16.0 s in the database (attempt row), not from Lens.
+- **Target milestone:** Before Prompt 18 merge
+- **Context:** The app does not read Lens traces (GET probes returned 404 on five paths). The owner confirmed the trace persisted in the Lens UI and supplied its values for trace `869610c75d1a2ca3cdafdb8efd5c2c99`:
+  - Duration 92.66 s; tokens 8,494 input, 1,495 output, 9,989 total.
+  - 2 model turns; 4 MCP calls; turn 2 took 85.37 s.
+  - Finish reason and per-call output tokens were not supplied.
+- **Phase D change:** Spans `scouting.agent_finish` now record `anvia.finish_reason` and `anvia.provider_finish_reason` for each run. They take effect on the next real run.
+- **Acceptance criteria:** Finish reason and per-turn output tokens of the Phase C run recorded here from the Lens UI. Open.
+
+## TD-16 End-to-end assessment latency is high
+
+- **Priority:** P2 (performance risk)
+- **Status:** Open
+- **Target milestone:** Before Prompt 18 merge, or documented as a demo limitation
+- **Context:** Phase C run: 92.66 s end to end; the final model turn alone took 85.37 s (owner-supplied Lens trace). The UI polls while the assessment runs, so the wait is visible to the person.
+- **Not done:** No timeout or model-speed change was made. Any change needs owner approval.
+- **Acceptance criteria:** A measured latency budget agreed by the owner, and a measured run within it.
+
+---
+
+## TD-17 Rejected Agent text is not retained
+
+- **Priority:** P2
+- **Status:** Partly resolved in 18D final closure. Rejection diagnostics now name the rule and the fixed vocabulary term (for example "than" or "leads") in each reason message, bounded to 300 characters. Raw model text is still not retained; that remains an owner decision.
+- **Target milestone:** Before any real-model quality decision
+- **Context:** An abstained or failed assessment stores only `reasons` (code and fixed message). `persistAbstention` writes `assessment: null`. The Agent summary that triggered a rule is not kept anywhere in the app database, and the Lens trace is not readable from the app (TD-15). Phase B could not quote a single offending phrase.
+- **Why it matters:** Without the text, a reviewer cannot tell a genuine comparison from a false positive on a word such as "than", "more", "profile" or "space". Quality can only be judged from the owner's manual copy of Lens.
+- **Options (owner decision):** keeping the rejected text under a retention rule is still open. Matched-term diagnostics are implemented (see Status). The code comment "No prompt or output text is recorded here" is deliberate and must not be bypassed without approval.
+- **Acceptance criteria:** A rejected run lets a reviewer see the rule and the matched term without querying Lens. Met for the rule and the term; the sentence itself is still not shown.
+
+## TD-18 Measured comparisons disappear when AI validation fails
+
+- **Priority:** P2
+- **Status:** Resolved in 18D final closure (owner option: show on abstention)
+- **Target milestone:** Before Prompt 18 merge
+- **Context:** `computeComparisons` runs only inside `validateAgentAssessment`, on the success path. An abstained row has `assessment: null`, so the panel shows reasons only and no measured comparison. Verified in run e1ac66b6: `assessment` is null; the deterministic candidates (rank, fit score, age) are unchanged and stored.
+- **Effect:** The engine's measured comparisons are computed from stored evidence, not from the Agent, but they are unavailable whenever the narrative is rejected.
+- **Resolution:** `getRunStatusForPrincipal` returns `measuredComparisons`, computed in the read path from the stored candidate evidence (`computeMeasuredComparisons`), whatever the Agent outcome. The panel shows them on abstention under "Measured comparisons". Stored comparisons on validated rows are unchanged.
+- **Acceptance criteria:** Met by `narrative-evals.test.ts` (a refused narrative keeps the per-90 comparisons). Owner should confirm the choice.
+
+## TD-19 Unintended extra paid investigations in the Phase B window
+
+- **Priority:** P1 (process and cost)
+- **Status:** Open (owner to confirm)
+- **Target milestone:** Immediate
+- **Context:** Two runs by the owner account were created before the reported run e1ac66b6, each with its own agent attempt and paid model call: `39ab4a1d-c827-4a89-a64b-740baf2761a9` (06:19:08 UTC, `limit` 4, abstained, tool calls 4) and `2d1c12fe-c471-4604-8b50-212f0736c84d` (06:22:22 UTC, `limit` 3, abstained, tool calls 3). Different idempotency keys, so not retries of one request. The authorisation was for one investigation.
+- **Effect:** Three paid investigations ran in this window, not one. The two extra runs are abstained and are not in the requested evidence set. Their deterministic results are not the same filter set as the reported run (`limit` 3 vs 4).
+- **Acceptance criteria:** Owner confirms the origin of the two extra runs. No further submission until confirmed.
+
+## TD-20 Narrative semantic grounding is not verified by any deterministic check
+
+- **Priority:** P2
+- **Status:** Open (deferred to the AI quality milestone)
+- **Target milestone:** AI quality milestone, after real-model revalidation with reviewable text
+- **Context:** The checks in TD-12 and TD-13 are word and structure rules. They cannot show that the remaining prose is true, well reasoned, or within the evidence.
+- **Remaining semantic risks (documented, not fixed in 18D):**
+  - Numerical claims in free text (for example "twice the rate" or "the top 10%") are not checked against the claim array; only the structured claims are checked.
+  - A paraphrase that avoids the listed words evades the rules ("out-produces", "outdoes", "ranks above" in a non-listed form).
+  - Comparison words can appear in a valid sentence ("more than 900 minutes" is allowed; "than" elsewhere is refused). False refusals are possible.
+  - Date-of-birth verification claims cannot be checked: the stored data has only an engine age.
+  - Finish reason of the Agent turn is not observed live (TD-15).
+  - Legacy stored assessments (67992620, 58bd167f, 5d7afeea, 2803f7f0) would be refused by the current rules; they are labelled legacy and their text is collapsed by default. Nothing is rewritten.
+- **Acceptance criteria:** An owner-reviewed real-model run with reviewable text, judged against the engine evidence.
+
+## Evidence log
+
+| Date | Item | Evidence |
+| --- | --- | --- |
+| 2026-12-02 | TD-02 | Shared package tests 14/14; API catalog and scouting tests 17/17 against `wonderscout_test`. |
+| 2026-12-02 | TD-02 | Web unit tests 75/75 across 12 files; Playwright scouting spec 11/11 with stubbed API. |
+| 2026-12-02 | TD-08 | `catalog-coverage.test.ts` 3/3 (verdict mapping, real engine on empty pool, no digits in reason). Full sequential `pnpm test` exit 0. |
+| 2026-12-02 | TD-09 (minimum minutes) | Catalog returns `minimumMinutes` 900 and `minimumPeerCount` 20 for both roles. Integration test `offers only the roles and seasons the server supports, with thresholds from the server` passes 10/10 with the Discover panel showing both values. |
+| 2026-12-02 | stillWaiting | `poll-window.test.ts` 5/5 with fake timers (threshold, restart, terminal clears timers, unmount clears interval). Web unit 80/80. Integration lost-response and polling paths pass. |
+| 2026-12-02 | Insufficient coverage and honest outcomes | Integration: insufficient evidence (engine, `minMinutes` 9000) with 0 model calls; unregistered role recorded as `role_not_supported` with 0 model calls. API: brief round-trip, brief bounds 10–300, season mismatch 422 (3 new tests). |
+| 2026-12-02 | Full regression | Frozen install, `pnpm typecheck`, `pnpm build` exit 0. `pnpm test` exit 0: db 70, rag 32, scouting-engine 114, shared 14, web 80, scouting-service 60, mcp-server 39, scouting-workflow 54, api 83, anvia-compat 53, all passing. |
+| 2026-12-02 | Integration (final code) | `discover-shortlist.spec.ts` 10/10 against harness on 3100 and web on 5174. |
+| 2026-12-02 | Bruno (final code) | Default pass `--exclude-tags=llm` against 3100: 19/19 requests, 35/35 assertions. Harness counters unchanged (`modelCalls` 8, `runCount` 6) before and after. |
+| 2026-12-02 | TD-10 | Stubbed Playwright default-limit run 24 passed, 9 failed (rate limit). Override run 33/33. |
+| 2026-12-03 | Environment blocker | Postgres at the `DATABASE_URL` port (5433) is not listening. Docker Desktop engine is not running (`docker.exe` pipe missing). The local cluster on 5432 rejects the project credentials. Every database-backed check is blocked until the database is available. |
+| 2026-12-03 | TD-08 (frontend) | `DiscoverPanel.test.tsx` 8/8, including the insufficient-coverage case. |
+| 2026-12-03 | Static checks | `pnpm typecheck` exit 0 (all workspaces). `pnpm build` exit 0. Web unit suite 81/81 across 13 files. |
+| 2026-12-03 | TD-08 (endpoint) | `catalog-insufficient-coverage.test.ts` 4/4 on an isolated `wonderscout_coverage_<id>_test` database, dropped afterwards. |
+| 2026-12-03 | Full regression | Sequential `pnpm test` exit 0, zero skips: shared 14 tests, db 70, rag 32, scouting-engine 114, web 81, scouting-service 60, mcp-server 39, scouting-workflow 54, api 87, anvia-compat 53. |
+| 2026-12-03 | Bruno (full, incl. LLM flow) | 30/30 requests, 56/56 assertions against the ScriptedModel harness on 3100. Harness counters before and after the LLM flow: `modelCalls` 0 → 2, `runCount` 0 → 1. No paid call. |
+| 2026-12-03 | TD-10 (browser default) | Playwright default suite against the harness config: 33/33. |
+| 2026-12-03 | Integration (browser to API) | `discover-shortlist.spec.ts` 16/16 against harness on 3100 and web on 5174. Counters across the pass: `modelCalls` 0 → 18, `runCount` 1 → 14. |
+| 2026-12-03 | Screenshots | Two added (13 ambiguous submit fixture; 12 skipped, see `apps/web/screenshots/prompt-18/README.md`). |
+| 2026-12-03 | Normal API defaults | Normal API on 3000 with no overrides: `GET /api/health` 200, `GET /api/scouting/catalog` 401 without a session. Positive sign-in deferred to 18C (TD-03). |
+| 2026-12-03 | Processes | Harness on 3100 and normal API on 3000 stopped. No listeners on 3000, 3100, 5173 or 5174. |
+| 2026-12-03 | Phase B: services | PostgreSQL 5433 accepting connections. Qdrant reachable with the configured key. `wonderscout_knowledge_v1` green, 15 points. Lens base URL GET 200. Model ID set (`OPENAI_MODEL_ID`, name only). Auth limits at defaults (sign-in 10, sign-up 5). |
+| 2026-12-03 | Phase B: processes | Normal API on 3000 (`/api/health` 200, catalog 401 unauthenticated). Frontend on 5173 with `localhost:3000` as the API target. Harness on 3100 stopped. |
+| 2026-12-03 | Phase C: run inspection | Run `2803f7f0…` (owner account): `completed`, `candidates_found`, snapshot `b311e7e3…` (2025-26, data as of 2026-05-24), role `advanced-playmaker`, scorer `scouting-engine@0.1.0+contract@1.0.0`, KB `advanced-playmaker@0.1.0;inside-forward@0.1.0`. Fit 81.14 / 79.24 / 78.18 / 77.27. Assessment `validated`, model `deepseek-v4.1-flash`, `tool_call_count` 4 (limit 5), attempt 1 completed. Run created 03:06:48.873 UTC, assessment 03:08:21.458 UTC (92.6 s). |
+| 2026-12-03 | Phase C: duplicate check | One run created by the owner account in the last 24 hours. Idempotency uniqueness is per user (`scouting_runs_idempotency_uq`). Key `bruno-1796139557356` appears on two runs from two different accounts on 2026-12-01, which the index allows. Five earlier runs (2026-11-30 to 12-01) belong to other accounts. |
+| 2026-12-03 | Phase C: numeric audit | 16 of 16 claims match engine evidence (raw value, source record ID). Minutes match `player_season_stats` for all four candidates. Normalised per-90 values are present and were not used by the narratives. |
+| 2026-12-03 | Phase C: Qdrant | All 5 cited `methodologyRefs` chunks resolve in `wonderscout_knowledge_v1`, status active, KB `kb-methodology-2026-12-01-a`. |
+| 2026-12-03 | Phase C: Lens trace | BLOCKED. Trace `869610c75d1a2ca3cdafdb8efd5c2c99` not readable by the app (see TD-15). Turns, finish reason and token totals not recorded. |
+| 2026-12-03 | Phase C: typecheck and build | `pnpm run typecheck` exit 0 (api, web, spikes/anvia-compat). `pnpm run build` exit 0. |
+| 2026-12-03 | Phase C: inference | Zero additional paid calls. Only read-only SQL, Qdrant GET/scroll, Lens GET probes, and local build/typecheck. No submission and no assessment regeneration. |
+| 2026-12-03 | Phase D: pure suites | `narrative-evals.test.ts` (Phase C fixture, 8 required cases, narrative rules, comparisons), `validate.test.ts`, `evals.test.ts`: 43/43. |
+| 2026-12-03 | Phase D: scouting-workflow | Full package `pnpm test` with the test database: 75/75 in 6 files. |
+| 2026-12-03 | Phase D: API | `pnpm test` in `apps/api` with the test database: 87/87 in 10 files. |
+| 2026-12-03 | Phase D: web unit | `src/features/scouting` 31/31 in 5 files, including the new `AssessmentPanel.test.tsx` (comparisons, abstention). |
+| 2026-12-03 | Phase D: static checks | `pnpm typecheck` exit 0 (after a test-type fix). `pnpm build` exit 0. |
+| 2026-12-03 | Phase D: browser | `scouting.spec.ts` and `smoke.spec.ts` on a free Vite port (5175) with the harness on 3100: 22 passed, 11 failed. The failures show "could not confirm your session" before the assessment is reached. Not yet shown to be caused by this change; a baseline run is needed. |
+| 2026-12-03 | Phase D: inference | Zero paid calls. No submission, no regeneration, no real model. |
+| 2026-12-03 | Correction to the Phase C process row | At the time of the Phase D run, the Normal API on 3000 and the frontend on 5173 were listening. The "no listeners" row above is out of date. |
+| 2026-12-03 | Prompt 18D: browser root cause | 11 "could not confirm your session" failures were a test-harness origin hardcode in `e2e/scouting.spec.ts` (stubbed CORS answers echoed 5173 while the web app ran on another port). `APP` now reads `PLAYWRIGHT_BASE_URL`. Not an application defect. |
+| 2026-12-03 | Prompt 18D: build | Root `pnpm run build` exit 1 from a TypeScript error (`age: number \| undefined` against an optional field, `exactOptionalPropertyTypes`). Fixed by declaring `age?: number \| undefined`. Rebuild exit 0. |
+| 2026-12-03 | Prompt 18D: comparisons | Full-shortlist per-90 comparisons with basis and player count; ties, missing, NaN, mixed normalisation and all-equal cases covered in `narrative-evals.test.ts`. |
+| 2026-12-03 | Prompt 18D: age limitation | `checkAgeLimitation` covered by unit and validator tests; clean limitation fixture corrected to be true. |
+| 2026-12-03 | Prompt 18D: integration | `discover-shortlist.spec.ts` 10/10 against a fresh harness on 3100 (after a stale-dist failure, resolved by the rebuild) and web on 5174. Counters: first read after harness start `modelCalls` 0, `runCount` 2; after the spec `modelCalls` 8, `runCount` 8. All on `ScriptedModel`. |
+| 2026-12-03 | Prompt 18D: Bruno | Default pass `--exclude-tags=llm` with `origin` matching the harness (5174): 19/19 requests, 35/35 assertions; counters unchanged. Full pass including LLM flow: 30/30 requests, 56/56 assertions; `modelCalls` 8 → 10, `runCount` 8 → 9, all on `ScriptedModel`. A first default run without `origin=5174` failed on `csrf_rejected` (configuration mismatch, not an app defect). |
+| 2026-12-03 | Prompt 18D: full regression | Sequential `pnpm test` exit 0, zero skips, 10 packages: shared 14, db 70, rag 32, scouting-engine 114, web 90, scouting-service 60, mcp-server 39, scouting-workflow 90, api 87, anvia-compat 53 (see log for the exact package list). |
+| 2026-12-03 | Prompt 18D: browser suite | `scouting.spec.ts` and `smoke.spec.ts` on 5176 with `PLAYWRIGHT_BASE_URL` matching: 33/33. Temporary config deleted. |
+| 2026-12-03 | Prompt 18D: excluded | `prompt-18-screenshots.spec.ts` not run: it overwrites committed screenshots in `apps/web/screenshots/prompt-18`. Not run without owner authorisation. |
+| 2026-12-03 | Prompt 18D: inference | Zero paid calls. Every model call was on `ScriptedModel`. No assessment regeneration, no real-model run. |
+| 2026-12-03 | Prompt 18D real-model Phase A: preflight | No inference. PostgreSQL 5433 accepting connections; Qdrant `/healthz` 200; Lens at `localhost:3080` GET 200. Root `pnpm run build` exit 0. Normal API and frontend restarted on the rebuilt code: API `/api/health` 200, unauthenticated catalog 401, web 200. CORS for `http://localhost:5173` allowed. Frontend targets `localhost:3000` by default (no `VITE_API_BASE_URL` set). `scouting.agent_finish` span present in the compiled workflow. No runs in progress (all six `completed`) before the restart. |
+| 2026-12-03 | Prompt 18D real-model Phase A: screenshots | `apps/web/screenshots/` is Git-ignored (`apps/web/.gitignore`) and no file under it is tracked. The 11 earlier screenshots are untracked local evidence, not committed. |
+| 2026-12-03 | Prompt 18D real-model Phase A: legacy rows | Four stored assessments are `validated` (3 from 2026-12-01 with 5 tool calls, 2803f7f0 from 2026-12-03). None has a `comparisons` key. Re-checked read-only with the current `checkSummary` and `checkLimitation`: every row raises `comparative_unverified` and `unsupported_claim`; 2803f7f0 also raises `narrative_language`, `narrative_incomplete` and `limitation_contradicts_evidence`. The web app displays stored rows unchanged, so these rows would be refused if validated today. Not regenerated; no history modified. Handling needs owner decision. |
+| 2026-12-03 | Prompt 18D real-model Phase A: 18B reconciliation | Current `discover-shortlist.spec.ts` has 10 `test(` calls. The 16/16 entry dated 2026-12-03 in the Phase B rows cannot be reconciled with this file and is not relied on. The 18D integration result (10/10) is the current evidence. |
+| 2026-12-03 | Prompt 18D Phase B: run e1ac66b6 | `scouting_runs` row: completed, `candidates_found`, snapshot `b311e7e3…`, role `advanced-playmaker`, scorer `scouting-engine@0.1.0+contract@1.0.0`, KB `advanced-playmaker@0.1.0;inside-forward@0.1.0`, filters identical to `2803f7f0` (`limit` 4, age 18–23, `minMinutes` null). Trace `00c69e0c3fbe63a760b0aabd1a673f90`. One attempt, `completed`, 16.0 s. Assessment `abstained`, `tool_call_count` 4, `assessment` null, `model_id` `deepseek-v4.1-flash`. |
+| 2026-12-03 | Phase B: validation reasons (e1ac66b6) | Six reasons: `comparative_unverified` ×3 and `unsupported_claim` ×3, paired per flagged summary (one rule per summary per code). `narrative_language` and `narrative_incomplete` did not fire. Three of four summaries flagged; which candidate is unknown (TD-17). Offending phrases not retained. |
+| 2026-12-03 | Phase B: deterministic ranking | Ranks 1–4 and fit 81.14 / 79.24 / 78.18 / 77.27 identical for `2803f7f0` and `e1ac66b6` (same snapshot, filters, role). Per-candidate age 20 / 19 / 18 / 20 identical. |
+| 2026-12-03 | Phase B: extra runs (TD-19) | `39ab4a1d` (abstained: `unsupported_claim` ×2, 24.9 s) and `2d1c12fe` (abstained: `unsupported_claim` ×1, `limitation_contradicts_evidence` ×2, 15.5 s, `limit` 3). Each has one attempt and one paid model call. No automatic retry or regeneration in any of the three runs. |
+| 2026-12-03 | Phase B: instructions in the running build | Compiled `scouting-workflow/dist/agent.js` contains the no-comparison rule ("do not compare players ... 'highest', 'lowest', 'most', 'leads', 'than', 'joint'"). The Normal API restarted at 12:59:43 local (05:59 UTC), before all three runs (06:19–06:23 UTC). |
+| 2026-12-03 | Phase B: lexical rule scope | `COMPARATIVE_WORDS` includes `than`, `more`, `most`, `equal`, `similar`, `top`, `above`, `below`, `better`, `higher`, `lower`, `leads`. `STYLE_WORDS` includes `profile`, `style`, `pace`, `selective`, `teammate`. `SPATIAL_WORDS` includes `space`, `zone`, `channel`, `pocket`. Common tactical wording can match these (TD-13). |
+| 2026-12-03 | Phase B: Lens | GET `/api/public/traces/<id>`, `/api/traces/<id>`, `/api/public/observations` return 404; `/traces/<id>` returns 200 `text/html` with no telemetry. Finish reason, per-turn tokens and turn count are not available to the app. Owner must copy them from the Lens UI. |
+| 2026-12-03 | Phase B: abstention behaviour | `assessment` null; no comparisons shown; reasons shown under "Stored, no claim made". No regeneration. Deterministic shortlist unchanged. |
+| 2026-12-03 | Phase B: paid calls | Three paid investigations in the window (TD-19): e1ac66b6 (reported), 39ab4a1d and 2d1c12fe (unreported). No submission or inference by this session. |
+| 2026-12-03 | 18D final closure: offline checks | Shared checks moved to `@wonderscout/shared`. Narrowed lexicon. Diagnostics name matched terms only. Measured comparisons added to run status and shown on abstention (TD-18). Legacy and current-rule findings flagged on stored assessments. No paid inference. Results: see the 18D final report. |
+| 2026-12-03 | Prompt 18 final verification: `pnpm verify` | Build, typecheck and sequential test exit 0. First run showed 8 skips in `packages/rag`: the shell had no `QDRANT_URL`/`QDRANT_API_KEY`, so the Qdrant-gated suite skipped silently (the TD-01 risk). Rerun with both loaded by name from `.env` (values not printed): rag 32/32, no skips. Total 661 passed, 0 skipped. |
+| 2026-12-03 | Prompt 18 final verification: browser (first attempt) | Not run. Default config reuses no server and port 5173 was held by the owner's Vite process; Playwright exited on the port conflict. Nothing was stopped. |
+| 2026-12-03 | Prompt 18 final verification: browser (matched origin) | Harness on 3100 with origin 5174 and Vite on 5174, temporary config outside the repo. First run 27/33: six Shortlist tests failed because the e2e `runStatus` helper returned the pre-18 shape, which the strict read contract rejects (page showed "could not load this investigation"). Fixed the helper in `apps/web/e2e/scouting.spec.ts` (test fixture only, no app code). Rerun 33/33 on `ScriptedModel`. |
+| 2026-12-03 | Prompt 18 final verification: Bruno | `bru run --exclude-tags=llm` against the harness, `baseUrl` 3100 (not the owner's live API on 3000), `origin` 5174: 19/19 requests, 35/35 assertions, 2/2 tests. Password passed through the environment, not written to a file. The LLM flow was not run (no paid inference). |
+| 2026-12-03 | Prompt 18 final verification: inference and quality | Zero paid calls. Every model call on `ScriptedModel`. No assessment regenerated or rewritten. AI assessment quality is **not yet revalidated**: the deterministic checks do not prove the remaining prose is true (TD-20). |

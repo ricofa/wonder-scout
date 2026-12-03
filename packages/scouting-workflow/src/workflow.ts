@@ -9,6 +9,7 @@ import {
   LeaseLostError,
   listRunCandidates,
   recoverOrphanedRuns,
+  findRunById,
   releaseAssessmentAttempt,
   renewAssessmentLease,
   setAttemptTraceId,
@@ -48,7 +49,12 @@ import {
   type ToolCallRecord,
 } from './runtime.js';
 import { extractToolInvocations } from './tool-evidence.js';
-import { validateAgentAssessment, type EngineCandidate, type MethodologySource } from './validate.js';
+import {
+  validateAgentAssessment,
+  type EngineCandidate,
+  type EngineMetricEvidence,
+  type MethodologySource,
+} from './validate.js';
 import { setActiveAttributes, traced, type WorkflowTelemetry } from './telemetry.js';
 
 export const DEFAULT_AGENT_TIMEOUT_MS = 120_000;
@@ -298,11 +304,15 @@ async function executeAttempt(
   }
 
   const roleKeys = new Set(role.requiredMetrics.map((m) => m.key));
+  // Age is not stored per candidate row. It is the engine's value in the persisted run result, read back unchanged.
+  const ages = engineAgesOf((await findRunById(deps.db, persisted.runId))?.result);
   const engineCandidates: EngineCandidate[] = candidates.map((c) => ({
     playerId: c.playerId,
     rank: c.rank,
     fitScore: c.fitScore,
     allowedMetricKeys: roleKeys,
+    age: ages.get(c.playerId),
+    metricEvidence: metricEvidenceOf(c.evidence),
   }));
 
   throwIfCancelled(signal);
@@ -430,7 +440,24 @@ async function assessWithAgent(
       return await handleAgentFailure(writer, persisted, deps.model.modelId, step.knowledgeBaseVersion, step.signal, error);
     }
 
-    const outcome = run.outcome as { type: string; output?: AgentAssessment; messages?: Message[] };
+    const outcome = run.outcome as {
+      type: string;
+      output?: AgentAssessment;
+      messages?: Message[];
+      finishReason?: string;
+      providerFinishReason?: string;
+    };
+    // Recorded for diagnosis only: a finish reason of "length" means the output token budget was reached. No prompt or
+    // output text is recorded here.
+    await traced(
+      deps,
+      'scouting.agent_finish',
+      {
+        'anvia.finish_reason': outcome.finishReason ?? 'unknown',
+        'anvia.provider_finish_reason': outcome.providerFinishReason ?? 'unknown',
+      },
+      async () => undefined,
+    );
     const toolCallCount = run.toolCalls.filter((c) => c.status === 'allowed').length;
     if (outcome.type !== 'response' || outcome.output === undefined || outcome.messages === undefined) {
       return persistAbstention(writer, persisted, {
@@ -490,6 +517,38 @@ function toMethodologySource(p: RagPassage): MethodologySource {
     sourceUrls: p.sourceUrls,
     usageRights: p.usageRights,
   };
+}
+
+/** The engine's age per player, from the persisted run result. Malformed entries are skipped. */
+function engineAgesOf(result: unknown): Map<string, number> {
+  const out = new Map<string, number>();
+  const list = (result as { run?: { candidates?: unknown } } | null | undefined)?.run?.candidates;
+  if (!Array.isArray(list)) return out;
+  for (const entry of list as { playerId?: unknown; age?: unknown }[]) {
+    if (typeof entry?.playerId === 'string' && typeof entry.age === 'number') out.set(entry.playerId, entry.age);
+  }
+  return out;
+}
+
+/**
+ * Reads the engine's stored evidence per metric: how it was normalised and the value comparable across players. Unknown
+ * or malformed entries are skipped, so a missing entry means that metric cannot be compared or checked.
+ */
+function metricEvidenceOf(evidence: unknown): Map<string, EngineMetricEvidence> {
+  const map = new Map<string, EngineMetricEvidence>();
+  if (!Array.isArray(evidence)) return map;
+  for (const entry of evidence) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const { metricKey, normalization, normalizedValue } = entry as {
+      metricKey?: unknown;
+      normalization?: unknown;
+      normalizedValue?: unknown;
+    };
+    if (typeof metricKey !== 'string' || typeof normalizedValue !== 'number') continue;
+    if (normalization !== 'per90' && normalization !== 'rate_passthrough') continue;
+    map.set(metricKey, { normalization, normalizedValue });
+  }
+  return map;
 }
 
 /** Stable failure code for span status: a workflow code, or the error class name. Never the message. */
@@ -767,6 +826,7 @@ function toScoutingRequest(request: WorkflowRequest, traceId: string | null): Sc
     ageMin: request.ageMin,
     ageMax: request.ageMax,
     limit: request.limit,
+    brief: request.brief,
     idempotencyKey: request.idempotencyKey,
     ...(request.minMinutes === undefined ? {} : { minMinutes: request.minMinutes }),
     // Written once, when the run is created. The run keeps the trace of the request that created it; later attempts

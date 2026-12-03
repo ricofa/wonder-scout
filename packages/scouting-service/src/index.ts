@@ -41,3 +41,4 @@ export {
   SCORER_VERSION,
   SUPPORTED_SEASONS,
 } from './constants.js';
+export { getScoutingCatalog, metricLabel, resetCatalogCacheForTests } from './catalog.js';

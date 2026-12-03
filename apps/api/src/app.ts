@@ -10,6 +10,7 @@ import { ensureUserForAuthSubject, type Db } from '@wonderscout/db';
 import {
   getAssessmentForPrincipal,
   getRunForPrincipal,
+  getScoutingCatalog,
   getRunStatusForPrincipal,
   isUuid,
   listRunsForPrincipal,
@@ -245,6 +246,10 @@ export function createApp(options: AppOptions) {
       },
       result.status === 'in_progress' ? 202 : 200,
     );
+  });
+
+  app.get('/api/scouting/catalog', requireSession, async (c) => {
+    return ok(c, await getScoutingCatalog(db, principalOf(c)));
   });
 
   app.get('/api/scouting/runs', requireSession, async (c) => {

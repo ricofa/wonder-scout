@@ -1,34 +1,50 @@
+import { ScoutingRequestSchema } from '@wonderscout/shared';
 import { describe, expect, it } from 'vitest';
-import { discoverSchema } from './discover-schema';
+import { AGE_RANGE_MESSAGE, buildScoutingRequest, type DiscoverFormValues, discoverFormSchema } from './discover-schema';
 
-const base = { season: '2025-26', ageMin: 18, ageMax: 23 };
+const valid: DiscoverFormValues = {
+  season: '2025-26',
+  roleId: 'inside-forward',
+  ageMin: 18,
+  ageMax: 23,
+  limit: 3,
+  brief: 'A quick inside forward who creates chances.',
+};
 
-describe('discoverSchema', () => {
-  it('accepts the default filters', () => {
-    expect(discoverSchema.safeParse(base).success).toBe(true);
+const snapshot = { snapshotId: '3f6c2a1e-8b4d-4c9a-9e2f-1a2b3c4d5e70', dataAsOf: '2026-05-31' };
+
+describe('discover form schema', () => {
+  it('accepts the default-shaped valid form', () => {
+    expect(discoverFormSchema.safeParse(valid).success).toBe(true);
   });
 
-  it('accepts the full adjustable age range 16-25', () => {
-    expect(discoverSchema.safeParse({ ...base, ageMin: 16, ageMax: 25 }).success).toBe(true);
-  });
-
-  it('rejects ages outside 16-25', () => {
-    expect(discoverSchema.safeParse({ ...base, ageMin: 15 }).success).toBe(false);
-    expect(discoverSchema.safeParse({ ...base, ageMax: 26 }).success).toBe(false);
-  });
-
-  it('rejects a minimum above the maximum', () => {
-    const result = discoverSchema.safeParse({ ...base, ageMin: 24, ageMax: 20 });
+  it('rejects an inverted age range on the upper field with the shared message', () => {
+    const result = discoverFormSchema.safeParse({ ...valid, ageMin: 24, ageMax: 20 });
     expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.path).toEqual(['ageMax']);
+    if (!result.success) {
+      expect(result.error.issues[0]?.message).toBe(AGE_RANGE_MESSAGE);
+      expect(result.error.issues[0]?.path).toEqual(['ageMax']);
+    }
   });
 
-  it('rejects an unknown season', () => {
-    expect(discoverSchema.safeParse({ ...base, season: '2030-31' }).success).toBe(false);
+  it('rejects ages outside 16 to 25', () => {
+    expect(discoverFormSchema.safeParse({ ...valid, ageMin: 15 }).success).toBe(false);
+    expect(discoverFormSchema.safeParse({ ...valid, ageMax: 26 }).success).toBe(false);
   });
 
-  it('rejects a position outside GK, DEF, MID, FWD', () => {
-    expect(discoverSchema.safeParse({ ...base, position: 'ST' }).success).toBe(false);
-    expect(discoverSchema.safeParse({ ...base, position: 'FWD' }).success).toBe(true);
+  it('rejects a candidate limit outside the supported three to five', () => {
+    expect(discoverFormSchema.safeParse({ ...valid, limit: 6 }).success).toBe(false);
+  });
+
+  it('requires a brief between 10 and 300 characters after trimming', () => {
+    expect(discoverFormSchema.safeParse({ ...valid, brief: '   short   ' }).success).toBe(false);
+    expect(discoverFormSchema.safeParse({ ...valid, brief: 'x'.repeat(301) }).success).toBe(false);
+  });
+
+  it('builds a request that the shared scouting schema accepts, using the catalog data-as-of date', () => {
+    const request = buildScoutingRequest({ ...valid, brief: '  A quick inside forward.  ' }, snapshot, 'key-1');
+    expect(request.evaluationDate).toBe('2026-05-31');
+    expect(request.brief).toBe('A quick inside forward.');
+    expect(ScoutingRequestSchema.safeParse(request).success).toBe(true);
   });
 });

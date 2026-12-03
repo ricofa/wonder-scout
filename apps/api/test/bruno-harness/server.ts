@@ -33,7 +33,8 @@ import { ScriptedModel, answerFromEvidence, requestStatsForAllCandidates } from 
 
 const databaseUrl = testDatabaseUrl();
 const port = Number(process.env['HARNESS_PORT'] ?? 3100);
-const originAllowed = 'http://localhost:5173';
+// The browser origin allowed to call the harness. Defaults to the stubbed-test web server; the integration run sets its own.
+const originAllowed = process.env['HARNESS_ORIGIN'] ?? 'http://localhost:5173';
 
 // Allow-list only: no OPENAI_* variable, no Lens variable, nothing else from the host environment.
 const config = loadConfig({
