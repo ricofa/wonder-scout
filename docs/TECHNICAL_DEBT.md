@@ -319,6 +319,38 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Consequences:** The 2026-27 season limits and the cross-season key rule rest on a claim the cited source contradicts or does not make. Retrieval may return it as sourced methodology.
 - **Acceptance criteria:** Owner decides per claim: correct the claim or find a source that supports it. Any corpus edit bumps the version and re-pins the fingerprint, with owner approval.
 
+## TD-29 Real-data Gate B approval remains blocked
+
+- **Priority:** P1 for real-player scoring; synthetic MVP remains usable
+- **Status:** Open (Prompt 23, 2026-12-03)
+- **Target milestone:** Explicit Gate B acceptance before any real-player scoring
+- **Context:** The pinned 07–09B evidence is intact (12 FPL manifest files and all ten final-audit input hashes match). Actual source-rights clearance for processing/storage/private demo is absent (B1); source DOBs are unverified (B2); identity/name/transfer review is incomplete (B3); provider counting-rule and methodology acceptance are missing (B4).
+- **Change:** Permission-gated FPL/OpenPlay adapters and atomic, idempotent **staging-only** ingestion are tested with fictional inputs. No real source is imported or activated, no player DOB is promoted, and the existing engine/MCP/API/UI synthetic boundaries remain in force. Source-season identity isolation intentionally defers reviewed canonical joins.
+- **Acceptance criteria:** Close the precise items in [the Gate B matrix](data/prompt-23-gate-b.md), record owner acceptance, then separately authorize an activation implementation. Gate C public redistribution remains independent.
+
+## TD-30 Audited role-wide peers do not establish the engine's exact-position pools
+
+- **Priority:** P1 for Gate B methodology acceptance
+- **Status:** Open (Prompt 23, 2026-12-03)
+- **Context:** Prompt 09B reports 71 Advanced Playmaker and 52 Inside Forward peers at 900 minutes across each role's allowed positions. The existing engine uses exact position/source/season per metric, with verified DOBs for peers too. Broad audit counts therefore cannot prove the engine's 20-peer threshold, and the ten/four provisional candidate counts are not approved eligibility counts.
+- **Acceptance criteria:** Establish reviewed DOB/identity coverage for the actual exact-position peer pools and candidates; record weights/minutes/peer-policy acceptance. Preserve current eligibility rules unless the owner separately approves a methodology change. No relaxation is made in Prompt 23.
+
+## TD-31 Staged identities are labelled `unique_match` without a reviewed match
+
+- **Priority:** P2
+- **Status:** Open (Prompt 23 review, 2026-12-04)
+- **Context:** `ingestPreparedSnapshot` writes `player_external_ids.match_status = 'unique_match'` for every FPL `code` and OpenPlay `player_id` in a staged snapshot. No match was reviewed; the rows only record uniqueness within one source season. The enum allows only `unique_match` and `reviewed_match`, so no honest value exists for an unreviewed identity.
+- **Consequences:** A future reader or join could treat these rows as verified identity links. Current code does not join them (source-season isolation), so there is no present data-integrity impact.
+- **Acceptance criteria:** Before any cross-season or cross-source join, add an unreviewed status to the enum with a migration, and relabel staged rows. Owned by B3.
+
+## TD-32 Idempotent re-import does not record the permission it was checked against
+
+- **Priority:** P3
+- **Status:** Open (Prompt 23 review, 2026-12-04)
+- **Context:** A second `ingestPreparedSnapshot` with the same manifest and content returns the existing snapshot. It validates the new permission but does not store it, so the snapshot keeps the first review's reviewer, date and evidence reference.
+- **Consequences:** Provenance can name an earlier review than the one the latest import relied on. No activation or scoring path reads it.
+- **Acceptance criteria:** Record each permission review on the snapshot lineage, or require an identical review on re-import.
+
 ## Evidence log
 
 | Date | Item | Evidence |
@@ -411,3 +443,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 21: MVP acceptance status | Met by existing evidence: Login, Discover, Shortlist, Dossier, Compare, Watchlist, History (browser and integrated journey); ownership and signed-out refusal; loading, empty, error and abstention states; dark and light contrast and phone-width overflow (smoke); WCAG AA on login, Discover and shortlist (axe); synthetic-data notice on Discover; legacy assessment labels (Prompt 18 evidence). Open: TD-22 to TD-25 (accepted MVP limitations); TD-20 (AI assessment quality not revalidated). |
 | 2026-12-03 | Source verification (read-only) | 4 unique external URLs checked by fetch, no corpus change. Wyscout definitions supported. OpenPlay accessible, release tag not shown, licence name not visible. FPL repo states no updates after 2024-25, contradicting the 2026-27 claim (TD-28). Watchlist empty-state test flake recorded (TD-27). Prior `pnpm verify` runs reused as evidence; none re-run. |
 | 2026-12-03 | KB versioned chunk ids and TD-28 | Chunk ids include the KB version for new versions; legacy `-a` and `-12-01-a` ids unchanged. Collision guard refuses points owned by another version. `-b` ingested (110 points). Historical points: 125 of 125 unchanged (ids and payload hashes). Live eval Recall@5 = 1.000 over 24 queries. Live Qdrant tests 7/7. Integrity 0 problems. Citations 20 checked, 0 problems. `pnpm verify` exit 0 on rerun; first run had one TD-27 watchlist failure, passing in isolation. TD-28 resolved.
+| 2026-12-03 | Prompt 23: integrity and Gate B | Reused 07–09B evidence; all 12 FPL manifest hashes and all ten final-audit input hashes match. B1/B2/B3/B4 and exact-position peer/methodology acceptance remain blocked; no real-data snapshot or scoring activation. See `docs/data/prompt-23-gate-b.md`. |
+| 2026-12-03 | Prompt 23: verification | Final `pnpm verify` exit 0; 765/765 tests across ten packages, zero skips; pinned DuckDB spike `npm test` 7/7 on fictional CSV/Parquet. Independent review findings fixed and rechecked. No paid inference. |
+| 2026-12-03 | Prompt 23: preservation | Hashes of 13 development core tables unchanged (4 snapshots, 12 runs, 10 assessments); four Qdrant collections retain their counts/configuration, main collection 235 points. Re-counted 2026-12-04: dev 4/12/10, four collections present. |
+| 2026-12-04 | Prompt 23: independent review | Reviewed the uncommitted diff against the approved baseline (main `216cb74`). Re-ran the new ingestion, boundary and DuckDB spike tests: 21/21, 1/1 and 7/7 pass. Recomputed the three import manifests against local bytes (match). Dev counts unchanged (4 snapshots / 12 runs / 10 assessments). Opened TD-31 and TD-32 as non-blocking. Gate B and C remain blocked. Commit and PR requested by the owner for this review; no merge. |

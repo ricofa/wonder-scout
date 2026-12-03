@@ -1,0 +1,23 @@
+{
+  "source": "openplay",
+  "version": "data-v0.1.0",
+  "season": "2025-26",
+  "dataAsOf": "2026-05-24",
+  "files": [
+    {
+      "path": "player_match_stats.parquet",
+      "bytes": 26893798,
+      "sha256": "0acfaeb979ac67faede18d388181c20a5e65a4c2b79c646f5e87d96c9279366d"
+    },
+    {
+      "path": "matches.parquet",
+      "bytes": 1352422,
+      "sha256": "99017d55a38c1c03eda15ffc500e23be7c6e5a380839809732f48e531f8526ac"
+    },
+    {
+      "path": "players.parquet",
+      "bytes": 697445,
+      "sha256": "88b4039e0ac2f32c375ab3dcaccf44f9cd519031ecac266d9716f633a2ba6d7b"
+    }
+  ]
+}

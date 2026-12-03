@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Read-only OpenPlay audit. Reads downloaded parquet from data/raw/openplay via DuckDB.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "dependencies": {
     "@duckdb/node-api": "2.0.0-r.1"
   }
