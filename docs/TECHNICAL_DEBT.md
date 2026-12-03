@@ -284,9 +284,9 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Priority:** P3
 - **Status:** Accepted as documented MVP limitation (Prompt 20 owner approval)
 - **Target milestone:** Design-system pass
-- **Context:** Removal asks for confirmation inline, because the dialog primitive exports only `Drawer` and `DialogClose`. Breadcrumbs for dossier and compare still show raw ids where the title is not in the route data. The watchlist has no note search or sort.
+- **Context:** Removal asks for confirmation inline, because the dialog primitive exports only `Drawer` and `DialogClose`. Breadcrumbs show readable labels ("Investigation", "Player") instead of raw ids, but not the player or run name, because the URL does not carry it; the page heading shows the name. The watchlist has no note search or sort.
 - **Consequences:** Inline confirmation is less prominent than a modal. Raw ids in breadcrumbs are visible to users.
-- **Acceptance criteria:** A shared confirm dialog in the UI kit, breadcrumbs that use player and run names, and note search or sort only if requested.
+- **Acceptance criteria:** A shared confirm dialog in the UI kit, breadcrumbs that use player and run names from cached queries, and note search or sort only if requested.
 
 ## Evidence log
 
@@ -373,3 +373,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 20: known limits | History capped at 100 runs (TD-22). No candidate count (TD-23). One dossier read per saved player (TD-24). Inline removal and raw breadcrumb ids (TD-25). |
 | 2026-12-03 | Prompt 20 closure: verification | `pnpm verify` exit 0 with `.env` loaded by name (values not printed), `TEST_DATABASE_URL` on `_test`: typecheck, build and all package tests pass (web 128/128, API suites included). Browser evidence reused: `scouting.spec.ts` and `smoke.spec.ts` 43/43 on matched origin 5174, zero paid calls; no app code changed after that run. |
 | 2026-12-03 | Prompt 20 closure: diff review | Reviewed the full diff and untracked files. No credentials or `.env` values; generated output (`dist`, `test-results`, screenshots, logs) is gitignored and not committed. TD-22 to TD-25 accepted as MVP limitations. |
+| 2026-12-03 | Prompt 21: fixed defect | Breadcrumbs showed raw UUIDs for `/scouting/:runId` and `/players/:playerId`. Now "Investigation" and "Player". `components/layout/Breadcrumbs.test.tsx` 3/3. |
+| 2026-12-03 | Prompt 21: integrated journey | One browser journey on the no-cost harness (ScriptedModel, origin 5174): register, Discover run, Shortlist save and compare selection, Dossier with readable breadcrumb, Watchlist and reopen, History and reopen. Exactly one run and two scripted model calls; read-only navigation made none. `e2e/integration/discover-shortlist.spec.ts` "Integrated MVP journey" passed. |
+| 2026-12-03 | Prompt 21: verification | `pnpm verify` exit 0 with `.env` loaded by name, `TEST_DATABASE_URL` on `_test`. Web unit/component 131/131. Stubbed `scouting.spec.ts` and `smoke.spec.ts` 43/43 on matched origin after the breadcrumb change. |
+| 2026-12-03 | Prompt 21: MVP acceptance status | Met by existing evidence: Login, Discover, Shortlist, Dossier, Compare, Watchlist, History (browser and integrated journey); ownership and signed-out refusal; loading, empty, error and abstention states; dark and light contrast and phone-width overflow (smoke); WCAG AA on login, Discover and shortlist (axe); synthetic-data notice on Discover; legacy assessment labels (Prompt 18 evidence). Open: TD-22 to TD-25 (accepted MVP limitations); TD-20 (AI assessment quality not revalidated). |
