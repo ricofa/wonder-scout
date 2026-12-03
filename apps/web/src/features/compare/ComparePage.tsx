@@ -8,6 +8,7 @@ import { Card } from '../../components/ui/card';
 import { useCatalogQuery, fetchRunCandidates, fetchRunStatus, scoutingKeys } from '../scouting/scouting-api';
 import { formatMeasure, formatSeasonCode } from '../scouting/labels';
 import { BASIS_LABEL, buildComparison, MAX_COMPARE, selectCandidates, type ComparisonModel, type MetricRow } from './compare-model';
+import { bestIndexes, wrapLabel } from './compare-view';
 
 /** Series colours from the design system, with a dash pattern so each player is also distinguishable without colour. */
 const SERIES = [
@@ -116,7 +117,7 @@ function CompareForRun({ runId, playerIds }: { runId: string; playerIds: string[
   );
 }
 
-function ComparisonView({ runId, model }: { runId: string; model: ComparisonModel }) {
+export function ComparisonView({ runId, model }: { runId: string; model: ComparisonModel }) {
   return (
     <>
       {model.warnings.length > 0 ? (
@@ -143,9 +144,10 @@ function ComparisonView({ runId, model }: { runId: string; model: ComparisonMode
             <BackToShortlist runId={runId} />
           </div>
           <p className="text-sm text-muted-foreground">
-            Each value is compared only when every selected player has it on the same basis and population. N/A means no stored
-            value. Percentiles are within the peer group shown.
+            A value is compared only when every selected player has it on the same basis and population. N/A means no stored
+            value. The best comparable value is marked Best; ties share the mark.
           </p>
+          <PercentileScale />
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full min-w-[36rem] text-left text-sm">
               <caption className="sr-only">Measured values for the selected players</caption>
@@ -153,7 +155,12 @@ function ComparisonView({ runId, model }: { runId: string; model: ComparisonMode
                 <tr>
                   <th scope="col" className="px-3 py-2 font-medium">Metric</th>
                   {model.players.map((player, index) => (
-                    <th scope="col" key={player.playerId} className="px-3 py-2 font-medium">
+                    <th
+                      scope="col"
+                      key={player.playerId}
+                      className="border-t-4 px-3 py-2 font-medium"
+                      style={{ borderTopColor: SERIES[index]?.color }}
+                    >
                       <Link
                         to="/players/$playerId"
                         params={{ playerId: player.playerId }}
@@ -194,7 +201,33 @@ function ComparisonView({ runId, model }: { runId: string; model: ComparisonMode
   );
 }
 
+/** Scale for the percentile bars: a visible 0 to 100 axis, so the bar lengths can be read. */
+function PercentileScale() {
+  return (
+    <div aria-hidden="true" className="flex items-center gap-3 text-xs text-muted-foreground">
+      <span className="w-24 shrink-0 text-right">Percentile</span>
+      <div className="relative h-5 w-full max-w-xs">
+        <span className="absolute inset-x-0 top-2 h-px bg-border" />
+        <span className="absolute left-0 top-0 tabular-nums">0</span>
+        <span className="absolute left-1/2 top-0 -translate-x-1/2 tabular-nums">50</span>
+        <span className="absolute right-0 top-0 tabular-nums">100</span>
+      </div>
+    </div>
+  );
+}
+
+/** Compact percentile bar for one player. Decorative: the percentile is written next to it. */
+function PercentileBar({ percentile, color }: { percentile: number; color: string | undefined }) {
+  const pct = Math.max(0, Math.min(100, percentile));
+  return (
+    <span aria-hidden="true" className="mt-1 block h-1.5 w-full max-w-[9rem] overflow-hidden rounded-full bg-muted">
+      <span className="block h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: color }} />
+    </span>
+  );
+}
+
 function MetricTableRow({ row }: { row: MetricRow }) {
+  const best = bestIndexes(row);
   return (
     <tr className="border-t border-border align-top">
       <th scope="row" className="max-w-[14rem] break-words px-3 py-2 text-left font-medium">
@@ -212,14 +245,24 @@ function MetricTableRow({ row }: { row: MetricRow }) {
         </span>
       </th>
       {row.cells.map((cell, index) => (
-        <td key={index} className="px-3 py-2 tabular-nums">
-          <span className="block">{formatMeasure(cell.value, 2)}</span>
+        <td key={index} className={`px-3 py-2 tabular-nums ${best.has(index) ? 'bg-primary/10' : ''}`}>
+          <span className="flex items-center gap-2">
+            <span className={best.has(index) ? 'font-semibold' : undefined}>{formatMeasure(cell.value, 2)}</span>
+            {best.has(index) ? (
+              <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
+                Best
+              </span>
+            ) : null}
+          </span>
           {cell.percentile !== null ? (
-            <span className="block text-xs text-muted-foreground">
-              {`P${formatMeasure(cell.percentile, 0)}`}
-              {cell.peerCount !== null ? ` of ${cell.peerCount}` : ''}
-              {cell.minutesPlayed !== null ? ` · ${formatMeasure(cell.minutesPlayed, 0)} min` : ''}
-            </span>
+            <>
+              <PercentileBar percentile={cell.percentile} color={SERIES[index]?.color} />
+              <span className="block text-xs text-muted-foreground">
+                {`P${formatMeasure(cell.percentile, 0)}`}
+                {row.peerCount === null && cell.peerCount !== null ? ` of ${cell.peerCount}` : ''}
+                {cell.minutesPlayed !== null ? ` · ${formatMeasure(cell.minutesPlayed, 0)} min` : ''}
+              </span>
+            </>
           ) : null}
         </td>
       ))}
@@ -227,8 +270,13 @@ function MetricTableRow({ row }: { row: MetricRow }) {
   );
 }
 
+/** Radar geometry: a wide viewBox leaves room for the axis labels, which are wrapped and anchored away from the chart. */
+const RADAR = { width: 480, height: 400, cx: 240, cy: 200, radius: 130, labelRadius: 1.18 } as const;
+const RINGS = [25, 50, 75, 100] as const;
+
 /** Radar of comparable percentiles only. It is drawn when the model finds at least three shared axes; otherwise the reason is shown. */
 function RadarSection({ model }: { model: ComparisonModel }) {
+  const n = model.radarAxes.length;
   return (
     <section aria-labelledby="radar-heading">
       <Card className="flex flex-col gap-3 p-4 md:p-6">
@@ -238,37 +286,61 @@ function RadarSection({ model }: { model: ComparisonModel }) {
         {model.radarReason !== null ? (
           <p className="text-sm">{model.radarReason} The side-by-side table below has the full values.</p>
         ) : (
-          <figure className="flex flex-col items-center gap-3 md:flex-row md:items-start">
+          <figure className="flex flex-col items-center gap-4 md:flex-row md:items-start">
             <svg
               role="img"
               aria-labelledby="radar-title radar-desc"
-              viewBox="0 0 320 320"
-              className="h-72 w-72 shrink-0"
+              viewBox={`0 0 ${RADAR.width} ${RADAR.height}`}
+              className="h-auto w-full max-w-md shrink-0 md:w-[28rem]"
             >
               <title id="radar-title">Percentile profile of the selected players</title>
               <desc id="radar-desc">
                 {`Each axis is a metric compared on the same basis: ${model.radarAxes.map((m) => m.label).join(', ')}. Values are percentiles from 0 to 100 within the shared peer group. The table shows the exact values.`}
               </desc>
+              {RINGS.map((level) => (
+                <polygon
+                  key={level}
+                  points={model.radarAxes.map((_, i) => pointString(i, n, level / 100)).join(' ')}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity={level === 100 ? 0.3 : 0.12}
+                />
+              ))}
               {model.radarAxes.map((axis, i) => {
-                const [x, y] = point(i, model.radarAxes.length, 1);
-                const [lx, ly] = point(i, model.radarAxes.length, 1.2);
+                const [x, y] = point(i, n, 1);
+                const [lx, ly] = point(i, n, RADAR.labelRadius);
+                const anchor = Math.cos(angleOf(i, n)) > 0.2 ? 'start' : Math.cos(angleOf(i, n)) < -0.2 ? 'end' : 'middle';
+                const lines = wrapLabel(axis.label);
+                const top = ly - ((lines.length - 1) * 13) / 2;
                 return (
                   <g key={axis.metricKey}>
-                    <line x1="160" y1="160" x2={x} y2={y} stroke="currentColor" strokeOpacity="0.25" />
-                    <text x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" className="fill-current text-[10px]">
-                      {axis.label}
+                    <line x1={RADAR.cx} y1={RADAR.cy} x2={x} y2={y} stroke="currentColor" strokeOpacity="0.25" />
+                    <text textAnchor={anchor} className="fill-current text-[11px]">
+                      {lines.map((line, li) => (
+                        <tspan key={li} x={lx} y={top + li * 13} dominantBaseline="middle">
+                          {li < lines.length - 1 ? `${line} ` : line}
+                        </tspan>
+                      ))}
                     </text>
                   </g>
                 );
               })}
+              {RINGS.map((level) => (
+                <text
+                  key={`ring-${level}`}
+                  x={RADAR.cx + 4}
+                  y={RADAR.cy - (RADAR.radius * level) / 100 + 3}
+                  className="fill-current text-[9px] opacity-60"
+                >
+                  {level}
+                </text>
+              ))}
               {model.players.map((player, pi) => {
                 const series = SERIES[pi] ?? SERIES[0];
                 const points = model.radarAxes
                   .map((axis, i) => {
-                    const cell = axis.cells[pi];
-                    const pct = cell?.percentile ?? 0;
-                    const [x, y] = point(i, model.radarAxes.length, Math.max(0, Math.min(100, pct)) / 100);
-                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                    const pct = axis.cells[pi]?.percentile ?? 0;
+                    return pointString(i, n, Math.max(0, Math.min(100, pct)) / 100);
                   })
                   .join(' ');
                 return (
@@ -301,11 +373,19 @@ function RadarSection({ model }: { model: ComparisonModel }) {
   );
 }
 
+function angleOf(i: number, n: number): number {
+  return -Math.PI / 2 + (2 * Math.PI * i) / n;
+}
+
 /** Point on the radar for axis `i` of `n` at radius fraction `r` (0 = centre, 1 = edge). Axis 0 starts at the top. */
 function point(i: number, n: number, r: number): [number, number] {
-  const angle = -Math.PI / 2 + (2 * Math.PI * i) / n;
-  const radius = 120 * r;
-  return [160 + radius * Math.cos(angle), 160 + radius * Math.sin(angle)];
+  const angle = angleOf(i, n);
+  return [RADAR.cx + RADAR.radius * r * Math.cos(angle), RADAR.cy + RADAR.radius * r * Math.sin(angle)];
+}
+
+function pointString(i: number, n: number, r: number): string {
+  const [x, y] = point(i, n, r);
+  return `${x.toFixed(1)},${y.toFixed(1)}`;
 }
 
 function BackToShortlist({ runId }: { runId: string }) {
