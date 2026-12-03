@@ -86,3 +86,17 @@ describe('apiRequest', () => {
     setItem.mockRestore();
   });
 });
+
+describe('apiRequest no-content answers', () => {
+  it('accepts a 204 No Content answer only when the call opts in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    await expect(apiRequest<void>('/api/watchlist/x', { method: 'DELETE', noContent: true })).resolves.toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it('still rejects an empty success body when the call does not opt in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    await expect(apiRequest<void>('/api/watchlist/x', { method: 'DELETE' })).rejects.toBeInstanceOf(ApiError);
+    vi.unstubAllGlobals();
+  });
+});

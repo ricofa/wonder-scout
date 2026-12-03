@@ -9,6 +9,7 @@ import { useCatalogQuery, fetchRunStatus, scoutingKeys, usePlayerDossierQuery } 
 import { BASIS_LABEL } from '../compare/compare-model';
 import { formatDate, formatMeasure, formatSeasonCode } from '../scouting/labels';
 import { humanizeMetricKey } from '../scouting/metric-label';
+import { WatchlistSaveButton } from '../watchlist/WatchlistSaveButton';
 
 /**
  * Player dossier for one candidate of one run. Everything shown is stored: engine evidence from the dossier, and the
@@ -67,6 +68,9 @@ function DossierBody({
         Rank {c.rank} in {roleLabel ?? 'this role'} · {c.teamName ?? 'Team N/A'} · {formatSeasonCode(dossier.run.season)} ·
         Evaluated as of {formatDate(dossier.run.evaluationDate)} · Synthetic demo data
       </p>
+      <div>
+        <WatchlistSaveButton runId={dossier.run.runId} playerId={c.playerId} name={c.displayName ?? 'this player'} />
+      </div>
 
       <Section id="dossier-facts" title="Measured facts" description="Stored engine values. Missing values are shown as N/A, never as zero.">
         <p className="text-sm">

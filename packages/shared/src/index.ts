@@ -64,3 +64,10 @@ export {
   type RunSummary,
   type SubmitRunResponse,
 } from './runs.js';
+export {
+  MAX_NOTE_LENGTH,
+  WatchlistEntrySchema,
+  WatchlistPageSchema,
+  type WatchlistEntry,
+  type WatchlistPage,
+} from './watchlist.js';

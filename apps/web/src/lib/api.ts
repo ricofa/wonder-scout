@@ -45,6 +45,8 @@ export interface ApiRequestOptions {
    */
   retries?: number;
   retryDelayMs?: number;
+  /** For endpoints that answer 204 No Content (for example DELETE). Only then is an empty body accepted. */
+  noContent?: boolean;
 }
 
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
@@ -101,6 +103,7 @@ async function send<T>(method: string, path: string, options: ApiRequestOptions)
 
   const body = await readJson(response);
   if (!response.ok) throw toApiError(response.status, body);
+  if (options.noContent === true && response.status === 204) return undefined as T;
   if (!isSuccessEnvelope<T>(body)) {
     throw new ApiError(response.status, 'invalid_response', 'The WonderScout API returned an unexpected response.');
   }

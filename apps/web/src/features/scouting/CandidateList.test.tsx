@@ -12,6 +12,11 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
+// The save control has its own tests under features/watchlist; here only the table layout matters.
+vi.mock('../watchlist/WatchlistSaveButton', () => ({
+  WatchlistSaveButton: ({ name }: { name: string }) => <button type="button">Save {name}</button>,
+}));
+
 const LONG_NAME = 'Synthetic Attacking Midfielder With An Exceptionally Long Demonstration Name Number 0123456789';
 
 function candidate(overrides: Partial<CandidateView> & { rank: number }): CandidateView {

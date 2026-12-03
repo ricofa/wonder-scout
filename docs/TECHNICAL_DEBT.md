@@ -252,6 +252,42 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Consequences:** Users cannot see whether a player improved or declined. Compare never mixes seasons: a selection that spans seasons shows a warning and no radar.
 - **Acceptance criteria:** An owner-approved design for per-season evidence with its own peer populations, before any trend or cross-season radar is shown.
 
+## TD-22 Scouting History shows only the 100 most recent investigations
+
+- **Priority:** P3
+- **Status:** Accepted as documented MVP limitation (Prompt 20 owner approval)
+- **Target milestone:** Next History/search milestone
+- **Context:** `GET /api/scouting/runs` takes only `limit` (max 100). It has no offset, no filter by role, season or status, and no total. History fetches the 100 most recent runs and shows a notice when that limit is reached.
+- **Consequences:** Older investigations cannot be reached from History. Filtering happens in the browser only on the loaded page.
+- **Acceptance criteria:** Run list accepts offset and filters through a contract change, with a shared schema update and integration tests, and History uses them.
+
+## TD-23 Run list has no candidate count
+
+- **Priority:** P3
+- **Status:** Accepted as documented MVP limitation (Prompt 20 owner approval)
+- **Target milestone:** Next History/search milestone
+- **Context:** `RunSummarySchema` carries no candidate count. History omits the count instead of showing zero.
+- **Consequences:** History cannot show how many candidates an investigation produced without opening it.
+- **Acceptance criteria:** Count added to the run summary contract, derived from stored candidates, with a test that shows the value matches the candidate list.
+
+## TD-24 Watchlist reads one dossier per saved player
+
+- **Priority:** P2
+- **Status:** Accepted as documented MVP limitation (Prompt 20 owner approval)
+- **Target milestone:** Before the watchlist exceeds one page or is used for many players
+- **Context:** The watchlist takes name, season, position and stored fit from `GET /players/:id` per entry, through `useQueries`. Page size 20 means up to 20 extra requests on each load. The entry contract has no player fields.
+- **Consequences:** Load cost grows with each saved player on the page. Failed dossier reads show "Details unavailable" for that row only.
+- **Acceptance criteria:** Watchlist response includes the player display fields from stored rows, one request per page, with a contract test.
+
+## TD-25 Watchlist removal and breadcrumbs use inline confirmation and raw ids
+
+- **Priority:** P3
+- **Status:** Accepted as documented MVP limitation (Prompt 20 owner approval)
+- **Target milestone:** Design-system pass
+- **Context:** Removal asks for confirmation inline, because the dialog primitive exports only `Drawer` and `DialogClose`. Breadcrumbs for dossier and compare still show raw ids where the title is not in the route data. The watchlist has no note search or sort.
+- **Consequences:** Inline confirmation is less prominent than a modal. Raw ids in breadcrumbs are visible to users.
+- **Acceptance criteria:** A shared confirm dialog in the UI kit, breadcrumbs that use player and run names, and note search or sort only if requested.
+
 ## Evidence log
 
 | Date | Item | Evidence |
@@ -330,3 +366,10 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 19: known limits | Radar only uses percentiles from the same peer group and basis; no per-season calibration. Historical rows show stored minutes only. Sidebar Compare entry still reads "soon". AI assessment quality remains **not revalidated** (TD-20). |
 | 2026-12-03 | Prompt 19 closure: sidebar and labels | Sidebar Compare entry enabled (empty-selection state explains how to choose players). Unknown metric keys now show a readable label (`tackles_per90` → "Tackles per 90"); the raw key is still the stored value. `compare-model.test.ts` and `metric-label.test.ts` cover it. Supersedes the "still reads soon" note above. |
 | 2026-12-03 | Prompt 19 closure: verification | `pnpm verify` exit 0 with `.env` loaded by name (values not printed), `TEST_DATABASE_URL` on `_test`. Web unit/component 101/101 after the label change. e2e `scouting.spec.ts` and `smoke.spec.ts` 40/40 on matched origin 5174, harness 3100, zero paid calls. Dossier screenshot reviewed. Historical limits recorded as TD-21. |
+| 2026-12-03 | Prompt 20: unit and component | `apps/web` 128/128 across 20 files, including `WatchlistSaveButton`, `WatchlistPage`, `HistoryPage` and the `api.ts` 204 handling. Typecheck exit 0 for api, web, shared, db and scouting-service. `vite build` exit 0. |
+| 2026-12-03 | Prompt 20: API integration | `apps/api/test/watchlist-contract.test.ts` (2) plus `scouting.test.ts` and `dossier.test.ts`: 22/22 on the `_test` database. Checks contract shapes and that run attempts are unchanged by watchlist and history reads. |
+| 2026-12-03 | Prompt 20: browser | `apps/web/e2e/scouting.spec.ts` and `smoke.spec.ts` 43/43 on matched origin 5174, harness 3100. New Watchlist and History journeys: save from Shortlist, edit note, remove with confirmation, reopen dossier, save from dossier, History reopen. No `POST` to runs in those journeys. Screenshots checked visually (Watchlist, History). |
+| 2026-12-03 | Prompt 20: inference | Zero paid calls. No investigation started, no assessment regenerated, no scoring or model change. Watchlist and History only read stored rows. |
+| 2026-12-03 | Prompt 20: known limits | History capped at 100 runs (TD-22). No candidate count (TD-23). One dossier read per saved player (TD-24). Inline removal and raw breadcrumb ids (TD-25). |
+| 2026-12-03 | Prompt 20 closure: verification | `pnpm verify` exit 0 with `.env` loaded by name (values not printed), `TEST_DATABASE_URL` on `_test`: typecheck, build and all package tests pass (web 128/128, API suites included). Browser evidence reused: `scouting.spec.ts` and `smoke.spec.ts` 43/43 on matched origin 5174, zero paid calls; no app code changed after that run. |
+| 2026-12-03 | Prompt 20 closure: diff review | Reviewed the full diff and untracked files. No credentials or `.env` values; generated output (`dist`, `test-results`, screenshots, logs) is gitignored and not committed. TD-22 to TD-25 accepted as MVP limitations. |
