@@ -1,4 +1,4 @@
-export { chunkKnowledgeDocument, parseKnowledgeDocument, primarySource, sha256Hex, type KnowledgeChunk, type KnowledgeFrontmatter, type ParsedKnowledgeDocument } from './chunking.js';
+export { chunkIdFor, chunkKnowledgeDocument, LEGACY_CHUNK_ID_VERSIONS, parseKnowledgeDocument, primarySource, sha256Hex, type KnowledgeChunk, type KnowledgeFrontmatter, type ParsedKnowledgeDocument } from './chunking.js';
 export {
   KNOWLEDGE_BASE_DIR,
   KNOWLEDGE_BASE_FINGERPRINTS,
@@ -25,7 +25,11 @@ export { ingestChunks, type IngestReport } from './ingest.js';
 export {
   assertMethodologyReady,
   countActivePoints,
+  existingPointVersions,
+  foreignPointIds,
   openMethodologyRuntime,
+  qdrantPointId,
+  type PointVersion,
   syncMethodologyCollection,
   type MethodologyRuntime,
   type MethodologyRuntimeOptions,

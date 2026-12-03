@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { QdrantVectorClient, type QdrantVectorStore } from '@anvia/qdrant';
 import { loadTransformersEmbeddingModel, type LoadedTransformersEmbeddingModel } from '@anvia/transformers';
 import { ingestChunks, type IngestReport } from './ingest.js';
@@ -75,6 +76,13 @@ export async function syncMethodologyCollection(
   assertReviewedCorpus(chunks, knowledgeBaseVersion);
   await runtime.store.ensure();
   await ensurePayloadIndexes(runtime);
+  // Refuses to overwrite a point that another knowledge-base version owns. Same-version points are overwritten (idempotent).
+  const collisions = foreignPointIds(await existingPointVersions(runtime, chunks), knowledgeBaseVersion);
+  if (collisions.length > 0) {
+    throw new Error(
+      `${collisions.length} point(s) in ${runtime.collection} already hold these chunk ids under another knowledge-base version; refusing to write for ${knowledgeBaseVersion}`,
+    );
+  }
   const report = await ingestChunks(chunks, runtime.embedder, runtime.store, EMBEDDING.dimensions);
   const activePoints = await countActivePoints(runtime, knowledgeBaseVersion);
   if (activePoints !== chunks.length) {
@@ -106,6 +114,46 @@ export async function assertMethodologyReady(
   if (missing.length > 0) {
     throw new Error(`methodology collection ${runtime.collection} lacks payload indexes: ${missing.join(', ')}`);
   }
+}
+
+/**
+ * Qdrant point id for a logical chunk id: the adapter's mapping (sha256 hex, first 32 chars, UUID layout). Verified against
+ * the stored ids by the live integration test; the adapter does not export it.
+ */
+export function qdrantPointId(chunkId: string): string {
+  const hex = createHash('sha256').update(chunkId).digest('hex').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Points already stored under the ids these chunks would write. Missing collection means none. */
+export async function existingPointVersions(
+  runtime: MethodologyRuntime,
+  chunks: readonly KnowledgeChunk[],
+): Promise<PointVersion[]> {
+  const response = await fetch(`${runtime.qdrantUrl}/collections/${encodeURIComponent(runtime.collection)}/points`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'api-key': runtime.qdrantApiKey },
+    body: JSON.stringify({
+      ids: chunks.map((chunk) => qdrantPointId(chunk.chunkId)),
+      with_payload: ['knowledgeBaseVersion'],
+      with_vector: false,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`Qdrant point lookup failed with HTTP ${response.status}`);
+  const body = (await response.json()) as { result?: { id?: unknown; payload?: { knowledgeBaseVersion?: unknown } }[] };
+  return (body.result ?? []).map((point) => ({
+    id: String(point.id),
+    knowledgeBaseVersion: typeof point.payload?.knowledgeBaseVersion === 'string' ? point.payload.knowledgeBaseVersion : null,
+  }));
+}
+
+export type PointVersion = { id: string; knowledgeBaseVersion: string | null };
+
+/** Ids held by a different knowledge-base version. Same-version points are not collisions: re-ingest overwrites them. */
+export function foreignPointIds(existing: readonly PointVersion[], knowledgeBaseVersion: string): string[] {
+  return existing.filter((point) => point.knowledgeBaseVersion !== knowledgeBaseVersion).map((point) => point.id);
 }
 
 interface CountResponse {

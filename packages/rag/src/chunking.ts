@@ -26,7 +26,7 @@ export function primarySource(sourceUrls: readonly string[]): string {
 }
 
 export type KnowledgeChunk = {
-  /** sha256(document_id|version|chunk_number|text_hash). Deterministic: unchanged content keeps its id. */
+  /** Deterministic chunk id; see chunkIdFor. Includes the knowledge-base version for every version after the legacy set. */
   chunkId: string;
   documentId: string;
   documentVersion: string;
@@ -82,6 +82,33 @@ export function sha256Hex(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
+/**
+ * Knowledge-base versions whose chunk ids were minted before the version was part of the id. Their ids are stored in
+ * Qdrant and cited by historical assessments, so they must never be recomputed with the new formula. Do not add to
+ * this set: every new version uses versioned ids.
+ */
+export const LEGACY_CHUNK_ID_VERSIONS: ReadonlySet<string> = new Set([
+  'kb-methodology-2026-12-01-a',
+  'kb-methodology-2026-12-03-a',
+]);
+
+/**
+ * Deterministic chunk id. Legacy versions: sha256(document|documentVersion|season|chunk|textHash). Other versions prefix
+ * the knowledge-base version, so the same unchanged text under a new version gets a new point and cannot overwrite
+ * the previous version's point.
+ */
+export function chunkIdFor(
+  knowledgeBaseVersion: string,
+  documentId: string,
+  documentVersion: string,
+  season: string,
+  chunkNumber: number,
+  textHash: string,
+): string {
+  const body = `${documentId}|${documentVersion}|${season}|${chunkNumber}|${textHash}`;
+  return sha256Hex(LEGACY_CHUNK_ID_VERSIONS.has(knowledgeBaseVersion) ? body : `${knowledgeBaseVersion}|${body}`);
+}
+
 /** Phrases that address the model rather than describe football methodology. Matching sections fail ingestion. */
 const INSTRUCTION_MARKERS: readonly RegExp[] = [
   /ignore (all |any |the )?(previous|prior|above) (instructions|rules)/i,
@@ -120,7 +147,7 @@ export function chunkKnowledgeDocument(doc: ParsedKnowledgeDocument, knowledgeBa
     const textHash = sha256Hex(content);
     const chunkNumber = index + 1;
     return frontmatter.seasons.map((season) => ({
-      chunkId: sha256Hex(`${frontmatter.document_id}|${frontmatter.version}|${season}|${chunkNumber}|${textHash}`),
+      chunkId: chunkIdFor(knowledgeBaseVersion, frontmatter.document_id, frontmatter.version, season, chunkNumber, textHash),
       documentId: frontmatter.document_id,
       documentVersion: frontmatter.version,
       roleId: frontmatter.role_id,

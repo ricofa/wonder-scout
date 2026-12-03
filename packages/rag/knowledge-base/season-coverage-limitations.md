@@ -1,10 +1,10 @@
 ---
 document_id: season-coverage-limitations
 title: Season coverage and limitations
-version: 1.0.0
+version: 1.1.0
 role_id: null
 seasons: [2025-26, 2026-27]
-source_urls: [https://github.com/nlbair/openplay, https://github.com/vaastav/Fantasy-Premier-League]
+source_urls: [https://github.com/nlbair/openplay, https://github.com/vaastav/Fantasy-Premier-League, https://github.com/vaastav/Fantasy-Premier-League/blob/master/DATA_DICTIONARY.md]
 reviewed_at: 2026-12-03
 usage_rights: project-authored
 status: active
@@ -18,7 +18,7 @@ OpenPlay covers the 2025-26 Premier League, as of 2026-05-24. This is the only s
 
 ## Season 2026-27
 
-Only FPL metrics exist, as of 2026-11-08, with minutes in 10 of 38 gameweeks. The 38-gameweek total is an assumption. There is no tactical peer group and no tactical role scoring. Minimum minutes are pro-rated to 237 for 900 and 118 for 450. Treat any 2026-27 result as an early-season sample.
+Only FPL metrics exist. The upstream FPL README states that weekly updates stopped after the 2024-25 season and that three major updates are posted instead: at season start, at the end of the January transfer window, and at season end. So the 2026-27 snapshot is not weekly, and it is not discontinued. At the 2026-11-25 audit reference date, 10 of 38 gameweeks were finished, the last finished kickoff was 2026-11-08, and the snapshot was last committed 2026-11-24. GW11 fixtures had passed kickoff but were not finished, so the snapshot lags at least one gameweek. The 38-gameweek total is the standard Premier League length, not a confirmed figure. There is no tactical peer group and no tactical role scoring. Minimum minutes are pro-rated to 237 for 900 and 118 for 450. Treat any 2026-27 result as an early-season sample. Sources: upstream README; internal audit `docs/spikes/data-feasibility-report.md` §1 (Prompt 07, reference date 2026-11-25).
 
 ## Thin pools
 
