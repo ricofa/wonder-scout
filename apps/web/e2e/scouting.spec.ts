@@ -561,7 +561,7 @@ test.describe('Dossier and Compare', () => {
 
     const radar = page.getByRole('img', { name: 'Percentile profile of the selected players' });
     await expect(radar).toBeVisible();
-    await expect(radar.locator('polygon')).toHaveCount(2);
+    await expect(radar.locator('polygon:not([fill="none"])')).toHaveCount(2);
     const table = page.getByRole('table', { name: 'Measured values for the selected players' });
     await expect(table.getByRole('rowheader', { name: 'Goals per 90' })).toBeVisible();
     await expect(table.getByText('0.40', { exact: true })).toBeVisible();
