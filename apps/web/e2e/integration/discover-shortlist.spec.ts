@@ -357,3 +357,59 @@ test.describe('Ownership boundaries', () => {
     await expect(page).toHaveURL(/\/login$/);
   });
 });
+
+test.describe('Integrated MVP journey', () => {
+  test('Discover, Shortlist, Dossier, Compare, Watchlist and History work together with one scripted run', async ({ page }) => {
+    const person = newAccount();
+    await registerThroughUi(page, person);
+    await expect(page.getByText('Synthetic demo data — not real player statistics.')).toBeVisible();
+
+    const before = await harnessStats();
+    const journeyRunId = await runFromDiscover(page, ROLE_PLAYMAKER, 'Integration journey: creative playmakers for the MVP walkthrough.');
+    await expect(table(page)).toBeVisible({ timeout: 60_000 });
+    const candidates = (await (await page.request.get(`${API}/api/scouting/runs/${journeyRunId}/candidates`)).json()) as {
+      data: { playerId: string; displayName: string }[];
+    };
+    const [first, second] = candidates.data;
+    expect(first && second, 'the run has at least two candidates').toBeTruthy();
+
+    // Shortlist: save the first candidate and select two for Compare.
+    await table(page).getByRole('button', { name: `Save ${first!.displayName}` }).click();
+    await expect(table(page).getByRole('row').nth(1).getByRole('status')).toHaveText(/^Saved/);
+    await table(page).getByRole('row').nth(1).getByRole('checkbox').check();
+    await table(page).getByRole('row').nth(2).getByRole('checkbox').check();
+    await page.getByRole('link', { name: 'Compare selected' }).click();
+    await expect(page.getByRole('heading', { name: 'Compare', level: 1 })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Measured values for the selected players' })).toBeVisible();
+
+    // Dossier: reached from the shortlist name link; breadcrumb uses a readable label, not the id.
+    await page.goto(`${APP}/scouting/${journeyRunId}`);
+    await table(page).getByRole('link', { name: first!.displayName }).click();
+    await expect(page).toHaveURL(new RegExp(`/players/${first!.playerId}\\?runId=${journeyRunId}`));
+    await expect(page.getByRole('heading', { name: first!.displayName, level: 1 })).toBeVisible();
+    const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(crumbs).toContainText('Player');
+    await expect(crumbs).not.toContainText(first!.playerId);
+    await expect(page.getByText('Saved to watchlist')).toBeVisible();
+
+    // Watchlist: the saved player is listed; reopening the dossier from there works.
+    await page.getByRole('link', { name: 'Watchlist' }).click();
+    await expect(page.getByRole('heading', { name: 'Watchlist', level: 1 })).toBeVisible();
+    await expect(page.getByRole('link', { name: first!.displayName })).toBeVisible();
+    await page.getByRole('link', { name: 'Reopen dossier' }).click();
+    await expect(page).toHaveURL(new RegExp(`/players/${first!.playerId}`));
+
+    // History: the investigation is listed and reopens the shortlist.
+    await page.getByRole('link', { name: 'History' }).click();
+    await expect(page.getByRole('heading', { name: 'History', level: 1 })).toBeVisible();
+    await page.getByRole('link', { name: /^Open/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/scouting/${journeyRunId}$`));
+    await expect(table(page)).toBeVisible();
+
+    // Read-only navigation made no model call: the counters show exactly the one run.
+    const after = await settledStats(before, CALLS_PER_RUN);
+    expect(after.runCount - before.runCount, 'one run persisted for the journey').toBe(1);
+    expect(after.modelCalls - before.modelCalls, 'only the run makes model calls').toBe(CALLS_PER_RUN);
+    void second;
+  });
+});
