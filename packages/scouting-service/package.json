@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@wonderscout/db": "workspace:*",
-    "@wonderscout/scouting-engine": "workspace:*"
+    "@wonderscout/scouting-engine": "workspace:*",
+    "@wonderscout/shared": "workspace:*"
   }
 }

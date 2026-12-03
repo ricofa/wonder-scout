@@ -1,0 +1,277 @@
+{
+  "note": "Sanitized copy of a real-model Phase C assessment (2026-12-03). Ids are placeholders; text is verbatim.",
+  "assessment": {
+    "verdict": "candidates_found",
+    "candidates": [
+      {
+        "playerId": "00000000-0000-4000-8000-000000000001",
+        "summary": "Ranked first among the shortlisted advanced playmakers, this candidate pairs a high volume of key passes with a strong count of big chances created, marking him as a repeatable chance creator rather than a finisher-dependent assist collector. His through-ball output shows he also breaks defensive lines from the pocket between midfield and defence, which is the core demand of the role. His assist总数",
+        "claims": [
+          {
+            "metricKey": "assists",
+            "value": 7
+          },
+          {
+            "metricKey": "big_chances_created",
+            "value": 18
+          },
+          {
+            "metricKey": "key_passes",
+            "value": 40
+          },
+          {
+            "metricKey": "through_balls",
+            "value": 10
+          }
+        ]
+      },
+      {
+        "playerId": "00000000-0000-4000-8000-000000000002",
+        "summary": "Ranked second, this candidate leads the shortlist on assists while also posting the joint-highest through-ball count, suggesting a direct line-breaking passer who releases runners behind the defence. His key passes and big chances created are lower than the top-ranked player, so his assist return may partly reflect teammate finishing rather than chance volume alone.",
+        "claims": [
+          {
+            "metricKey": "assists",
+            "value": 9
+          },
+          {
+            "metricKey": "big_chances_created",
+            "value": 12
+          },
+          {
+            "metricKey": "key_passes",
+            "value": 28
+          },
+          {
+            "metricKey": "through_balls",
+            "value": 12
+          }
+        ]
+      },
+      {
+        "playerId": "00000000-0000-4000-8000-000000000003",
+        "summary": "Ranked third, this candidate is the standout volume creator of the group, with the highest key passes and through balls on the shortlist, indicating a playmaker who constantly probes the space behind the defensive line. His assists and big chances created are the lowest here, which fits the pattern of heavy chance creation without equivalent conversion by teammates.",
+        "claims": [
+          {
+            "metricKey": "assists",
+            "value": 4
+          },
+          {
+            "metricKey": "big_chances_created",
+            "value": 9
+          },
+          {
+            "metricKey": "key_passes",
+            "value": 52
+          },
+          {
+            "metricKey": "through_balls",
+            "value": 26
+          }
+        ]
+      },
+      {
+        "playerId": "00000000-0000-4000-8000-000000000004",
+        "summary": "Ranked fourth, this candidate has the highest assist count on the shortlist and a solid through-ball contribution, but the lowest key-pass volume, so his creative output looks more selective and conversion-linked than the high-volume creators above him. He profiles as a lower-tempo, higher-efficiency creator in the attacking half.",
+        "claims": [
+          {
+            "metricKey": "assists",
+            "value": 10
+          },
+          {
+            "metricKey": "big_chances_created",
+            "value": 10
+          },
+          {
+            "metricKey": "key_passes",
+            "value": 15
+          },
+          {
+            "metricKey": "through_balls",
+            "value": 21
+          }
+        ]
+      }
+    ],
+    "limitations": [
+      "All four requested metrics were observed for every candidate, so no metric was omitted; however the snapshot provides only raw season counts with no minutes, per-possession or per-match context, so cross-player volume comparisons cannot be normalised.",
+      "The brief asks for young players, but no age or date-of-birth evidence was retrieved in this request, so youth cannot be confirmed from the available tool output.",
+      "Assists and key passes are reported separately and the underlying data does not attribute chance quality or teammate finishing, so assist totals may overstate repeatable creation.",
+      "The ranking and fit scores were supplied by the deterministic engine and were not recomputed or verified here."
+    ],
+    "methodologyRefs": [
+      "97b8f42cef5307090988a7d44decc0503a38e8f6acdaf884ba49446f15db6011",
+      "d4a46de4e87607afa1d109c16de2fc6348700fed915bda32d6023d089a53bddd",
+      "49aeb320293b0fb6faa835ce403a98e513ba7039e952c337e40a3d7233a48e59",
+      "a6596916525b8a58fe97bed3423550532f40a08e05dfdf367e693ee4bf4d02ea",
+      "cccd00e201fa6d662a9c64e2178d22890fab2e81123fa16bfbc987f9432e21cf"
+    ]
+  },
+  "methodology": [
+    {
+      "chunkId": "97b8f42cef5307090988a7d44decc0503a38e8f6acdaf884ba49446f15db6011",
+      "heading": "Role profile",
+      "documentId": "advanced-playmaker",
+      "sourceUrls": [],
+      "usageRights": "internal-synthetic-fictional",
+      "documentVersion": "1.0.0"
+    },
+    {
+      "chunkId": "d4a46de4e87607afa1d109c16de2fc6348700fed915bda32d6023d089a53bddd",
+      "heading": "Indicators to review",
+      "documentId": "advanced-playmaker",
+      "sourceUrls": [],
+      "usageRights": "internal-synthetic-fictional",
+      "documentVersion": "1.0.0"
+    },
+    {
+      "chunkId": "49aeb320293b0fb6faa835ce403a98e513ba7039e952c337e40a3d7233a48e59",
+      "heading": "Key passes",
+      "documentId": "metric-glossary",
+      "sourceUrls": [],
+      "usageRights": "internal-synthetic-fictional",
+      "documentVersion": "1.0.0"
+    },
+    {
+      "chunkId": "a6596916525b8a58fe97bed3423550532f40a08e05dfdf367e693ee4bf4d02ea",
+      "heading": "Through balls",
+      "documentId": "metric-glossary",
+      "sourceUrls": [],
+      "usageRights": "internal-synthetic-fictional",
+      "documentVersion": "1.0.0"
+    },
+    {
+      "chunkId": "cccd00e201fa6d662a9c64e2178d22890fab2e81123fa16bfbc987f9432e21cf",
+      "heading": "Assists",
+      "documentId": "metric-glossary",
+      "sourceUrls": [],
+      "usageRights": "internal-synthetic-fictional",
+      "documentVersion": "1.0.0"
+    }
+  ],
+  "engine": [
+    {
+      "playerId": "00000000-0000-4000-8000-000000000001",
+      "rank": 1,
+      "fitScore": 81.14,
+      "normalizations": {
+        "key_passes": "per90",
+        "big_chances_created": "per90",
+        "assists": "per90",
+        "through_balls": "per90"
+      },
+      "values": {
+        "key_passes": 40,
+        "big_chances_created": 18,
+        "assists": 7,
+        "through_balls": 10
+      },
+      "sourceRecordIds": {
+        "key_passes": "10000000-0000-4000-8000-000000000011",
+        "big_chances_created": "10000000-0000-4000-8000-000000000011",
+        "assists": "10000000-0000-4000-8000-000000000011",
+        "through_balls": "10000000-0000-4000-8000-000000000011"
+      },
+      "normalized": {
+        "key_passes": 4,
+        "big_chances_created": 1.8,
+        "assists": 0.7,
+        "through_balls": 1
+      },
+      "minutesPlayed": 900,
+      "age": 20
+    },
+    {
+      "playerId": "00000000-0000-4000-8000-000000000002",
+      "rank": 2,
+      "fitScore": 79.24,
+      "normalizations": {
+        "key_passes": "per90",
+        "big_chances_created": "per90",
+        "assists": "per90",
+        "through_balls": "per90"
+      },
+      "values": {
+        "key_passes": 28,
+        "big_chances_created": 12,
+        "assists": 9,
+        "through_balls": 12
+      },
+      "sourceRecordIds": {
+        "key_passes": "10000000-0000-4000-8000-000000000021",
+        "big_chances_created": "10000000-0000-4000-8000-000000000021",
+        "assists": "10000000-0000-4000-8000-000000000021",
+        "through_balls": "10000000-0000-4000-8000-000000000021"
+      },
+      "normalized": {
+        "key_passes": 2.8,
+        "big_chances_created": 1.2,
+        "assists": 0.9,
+        "through_balls": 1.2
+      },
+      "minutesPlayed": 900,
+      "age": 19
+    },
+    {
+      "playerId": "00000000-0000-4000-8000-000000000003",
+      "rank": 3,
+      "fitScore": 78.18,
+      "normalizations": {
+        "key_passes": "per90",
+        "big_chances_created": "per90",
+        "assists": "per90",
+        "through_balls": "per90"
+      },
+      "values": {
+        "key_passes": 52,
+        "big_chances_created": 9,
+        "assists": 4,
+        "through_balls": 26
+      },
+      "sourceRecordIds": {
+        "key_passes": "10000000-0000-4000-8000-000000000031",
+        "big_chances_created": "10000000-0000-4000-8000-000000000031",
+        "assists": "10000000-0000-4000-8000-000000000031",
+        "through_balls": "10000000-0000-4000-8000-000000000031"
+      },
+      "normalized": {
+        "key_passes": 4.606299212598425,
+        "big_chances_created": 0.797244094488189,
+        "assists": 0.3543307086614173,
+        "through_balls": 2.3031496062992125
+      },
+      "minutesPlayed": 1016,
+      "age": 18
+    },
+    {
+      "playerId": "00000000-0000-4000-8000-000000000004",
+      "rank": 4,
+      "fitScore": 77.27,
+      "normalizations": {
+        "key_passes": "per90",
+        "big_chances_created": "per90",
+        "assists": "per90",
+        "through_balls": "per90"
+      },
+      "values": {
+        "key_passes": 15,
+        "big_chances_created": 10,
+        "assists": 10,
+        "through_balls": 21
+      },
+      "sourceRecordIds": {
+        "key_passes": "10000000-0000-4000-8000-000000000041",
+        "big_chances_created": "10000000-0000-4000-8000-000000000041",
+        "assists": "10000000-0000-4000-8000-000000000041",
+        "through_balls": "10000000-0000-4000-8000-000000000041"
+      },
+      "normalized": {
+        "key_passes": 1.5,
+        "big_chances_created": 1,
+        "assists": 1,
+        "through_balls": 2.1
+      },
+      "minutesPlayed": 900,
+      "age": 20
+    }
+  ]
+}

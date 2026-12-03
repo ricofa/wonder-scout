@@ -1,0 +1,63 @@
+meta {
+  name: Discover catalog (roles, seasons, availability)
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/scouting/catalog
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{sessionCookie}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.seasons: isArray
+  res.body.data.roles: isArray
+  res.body.data.candidateLimits: isArray
+  res.body.data.ageBounds: isDefined
+  res.body.data.briefBounds: isDefined
+}
+
+script:post-response {
+  // Read-only checks on the real catalog. The role and season availability is what Discover offers, so the
+  // assertions here fail if the server offers a season or role that the engine would not score.
+  const data = res.body && res.body.data ? res.body.data : {};
+  const season2025 = (data.seasons || []).find((s) => s.code === "2025-26");
+  const season2026 = (data.seasons || []).find((s) => s.code === "2026-27");
+  const playmaker = (data.roles || []).find((r) => r.id === "advanced-playmaker");
+  const availability = (r, code) => ((r && r.availability) || []).find((a) => a.season === code);
+
+  test("2025/26 has an active synthetic snapshot", () => {
+    expect(season2025, "season 2025-26 is listed").to.not.be.undefined;
+    expect(season2025.snapshot, "a snapshot is offered for 2025-26").to.not.be.null;
+    expect(season2025.snapshot.provenance).to.equal("synthetic");
+  });
+
+  test("2026/27 is listed without a snapshot", () => {
+    expect(season2026, "season 2026-27 is listed").to.not.be.undefined;
+    expect(season2026.snapshot).to.be.null;
+  });
+
+  test("advanced-playmaker is available for 2025-26 and not scored for 2026-27", () => {
+    expect(playmaker, "advanced-playmaker is listed").to.not.be.undefined;
+    expect(availability(playmaker, "2025-26").available).to.equal(true);
+    expect(availability(playmaker, "2025-26").reasonCode).to.equal("available");
+    expect(availability(playmaker, "2026-27").available).to.equal(false);
+    expect(availability(playmaker, "2026-27").reasonCode).to.equal("season_not_supported");
+  });
+
+  test("the minimum thresholds come from the server, not the client", () => {
+    expect(playmaker.minimumMinutes).to.be.a("number");
+    expect(playmaker.minimumPeerCount).to.be.a("number");
+  });
+}
+
+docs {
+  Read-only. Calls the Discover catalog and checks season and role availability. Creates no run and calls no model, so
+  it is not tagged `llm` and runs in the default `--exclude-tags=llm` pass.
+}

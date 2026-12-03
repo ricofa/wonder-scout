@@ -1,0 +1,421 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page, type Route, test } from '@playwright/test';
+
+/**
+ * Discover-to-shortlist journey. The API is stubbed at the network layer, so these tests never reach the database or
+ * a model: no paid inference is made. Real-model browser verification is a separate, owner-approved step.
+ */
+
+// Must match VITE_API_BASE_URL in playwright.config.ts: the dev server points at the no-cost harness.
+const API = 'http://localhost:3100';
+// Must match the web origin the config serves (playwright.config.ts). Stubbed CORS answers echo this exact origin.
+const APP = process.env['PLAYWRIGHT_BASE_URL'] ?? 'http://localhost:5173';
+const SNAPSHOT_ID = '3f6c2a1e-8b4d-4c9a-9e2f-1a2b3c4d5e70';
+const RUN_ID = '9b2d1c3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e';
+const PLAYER_IDS = [
+  '11111111-1111-4111-8111-111111111111',
+  '22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333',
+];
+const BRIEF = 'A quick inside forward who creates chances.';
+const CHUNK_ID = 'a'.repeat(64);
+
+const catalog = {
+  ageBounds: { min: 16, max: 25, defaultMin: 18, defaultMax: 23 },
+  candidateLimits: [3, 4, 5],
+  briefBounds: { min: 10, max: 300 },
+  seasons: [
+    {
+      code: '2025-26',
+      label: '2025/26',
+      snapshot: { snapshotId: SNAPSHOT_ID, dataAsOf: '2026-05-31', provenance: 'synthetic' },
+    },
+  ],
+  positions: [{ code: 'FWD', roleIds: ['inside-forward'] }],
+  roles: [
+    {
+      id: 'inside-forward',
+      version: '1',
+      label: 'Inside forward',
+      status: 'provisional',
+      allowedPositions: ['FWD'],
+      minimumMinutes: 900,
+      minimumPeerCount: 20,
+      metrics: [
+        { key: 'goals_per90', label: 'Goals per 90', direction: 'higher', weight: 1 },
+        { key: 'passes_per90', label: 'Passes per 90', direction: 'higher', weight: 1 },
+      ],
+      availability: [{ season: '2025-26', available: true, reasonCode: 'available', reason: 'Available for 2025/26.' }],
+    },
+  ],
+};
+
+function runSummary(overrides: Record<string, unknown> = {}) {
+  return {
+    runId: RUN_ID,
+    snapshotId: SNAPSHOT_ID,
+    season: '2025-26',
+    criteria: { ageMin: 18, ageMax: 23, minMinutes: null, limit: 3, brief: BRIEF },
+    roleId: 'inside-forward',
+    evaluationDate: '2026-05-31',
+    runStatus: 'running',
+    scoutingOutcome: null,
+    createdAt: new Date().toISOString(),
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+/** A full RunStatus as the API returns it. The read contract is strict, so every field must be present. */
+function runStatus(run: Record<string, unknown>, assessmentState: string, assessment: unknown = null) {
+  return {
+    run,
+    assessmentState,
+    measuredComparisons: [],
+    assessment:
+      assessment === null ? null : { legacy: false, currentRuleFindings: [], ...(assessment as Record<string, unknown>) },
+  };
+}
+
+const completedRun = runSummary({
+  runStatus: 'completed',
+  scoutingOutcome: 'candidates_found',
+  completedAt: new Date().toISOString(),
+});
+
+const candidates = PLAYER_IDS.map((playerId, index) => ({
+  rank: index + 1,
+  playerId,
+  displayName: ['Alex Morgan', 'Sam Reyes', 'Jordan Kim'][index],
+  age: 19 + index,
+  position: 'FWD',
+  minutesPlayed: 1200 + index * 100,
+  fitScore: [82.4, 77.1, 71.05][index],
+  evidence: [],
+  coverage: {
+    metricKeys: ['goals_per90', 'passes_per90'],
+    peerCounts: [
+      { metricKey: 'goals_per90', peerCount: 24 },
+      { metricKey: 'passes_per90', peerCount: 26 },
+    ],
+  },
+}));
+
+const validatedAssessment = {
+  status: 'validated',
+  modelId: 'test-model',
+  methodologyKbVersion: 'kb-1',
+  toolCallCount: 2,
+  createdAt: new Date().toISOString(),
+  reasons: [],
+  assessment: {
+    verdict: 'candidates_found',
+    candidates: PLAYER_IDS.map((playerId, index) => ({
+      playerId,
+      rank: index + 1,
+      fitScore: candidates[index]?.fitScore ?? null,
+      summary: `Summary for candidate ${index + 1}, written from the measured values.`,
+      claims: [{ metricKey: 'goals_per90', value: 0.52, sourceRecordId: `rec-${index}` }],
+    })),
+    limitations: ['Synthetic demo data; results are for testing only.'],
+    methodologyRefs: [
+      {
+        chunkId: CHUNK_ID,
+        documentId: 'doc-1',
+        documentVersion: '2',
+        heading: 'Per-90 normalisation',
+        sourceUrls: [],
+        usageRights: 'internal',
+      },
+    ],
+  },
+};
+
+const abstainedAssessment = {
+  status: 'abstained',
+  modelId: 'test-model',
+  methodologyKbVersion: 'kb-1',
+  toolCallCount: 1,
+  createdAt: new Date().toISOString(),
+  assessment: null,
+  reasons: [{ code: 'insufficient_evidence', message: 'The measured evidence was below the requirement.' }],
+};
+
+interface ApiState {
+  posts: Record<string, unknown>[];
+  /** Status responses in order; the last one repeats. */
+  statuses: unknown[];
+  /** When set, the first POST is dropped at the network layer, but the run is recorded as created. */
+  dropFirstPost?: boolean;
+  statusHttp?: number;
+  visibleRun?: boolean;
+  candidatesOverride?: unknown[];
+}
+
+async function fulfillJson(route: Route, status: number, data: unknown) {
+  await route.fulfill({
+    status,
+    contentType: 'application/json',
+    headers: {
+      'Access-Control-Allow-Origin': APP,
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Headers': 'content-type',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    },
+    body: JSON.stringify({ data, request_id: 'req-e2e' }),
+  });
+}
+
+async function installApi(page: Page, state: ApiState) {
+  let statusIndex = 0;
+  let droppedOnce = false;
+
+  await page.route(`${API}/**`, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const method = request.method();
+
+    if (method === 'OPTIONS') {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': APP,
+          'Access-Control-Allow-Credentials': 'true',
+          'Access-Control-Allow-Headers': 'content-type',
+          'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+        },
+      });
+      return;
+    }
+
+    if (url.pathname === '/api/auth/get-session') {
+      // Better Auth returns its own body shape, not the {data, request_id} API envelope.
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'Access-Control-Allow-Origin': APP, 'Access-Control-Allow-Credentials': 'true' },
+        body: JSON.stringify({
+        session: { id: 's1', userId: 'u1', token: 'redacted', expiresAt: new Date(Date.now() + 3_600_000).toISOString() },
+        user: {
+          id: 'u1',
+          name: 'Scout',
+          email: 'scout@example.test',
+          emailVerified: true,
+          image: null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        }),
+      });
+      return;
+    }
+
+    if (url.pathname === '/api/scouting/catalog') {
+      await fulfillJson(route, 200, catalog);
+      return;
+    }
+
+    if (url.pathname === '/api/scouting/runs' && method === 'GET') {
+      // A run appears in the list once a submission has reached the server, as it would in production.
+      const list = state.posts.length > 0 ? [runSummary()] : [];
+      await fulfillJson(route, 200, list);
+      return;
+    }
+
+    if (url.pathname === '/api/scouting/runs' && method === 'POST') {
+      state.posts.push(JSON.parse(request.postData() ?? '{}') as Record<string, unknown>);
+      if (state.dropFirstPost && !droppedOnce) {
+        droppedOnce = true;
+        await route.abort('connectionreset');
+        return;
+      }
+      await fulfillJson(route, 202, { runId: RUN_ID, status: 'accepted', statusUrl: `/api/scouting/runs/${RUN_ID}` });
+      return;
+    }
+
+    if (url.pathname === `/api/scouting/runs/${RUN_ID}` && method === 'GET') {
+      if (state.statusHttp !== undefined) {
+        await fulfillJson(route, state.statusHttp, { code: 'x' });
+        return;
+      }
+      if (state.visibleRun === false) {
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          headers: { 'Access-Control-Allow-Origin': APP, 'Access-Control-Allow-Credentials': 'true' },
+          body: JSON.stringify({ error: { code: 'run_not_found', message: 'no run' }, request_id: 'r' }),
+        });
+        return;
+      }
+      const payload = state.statuses[Math.min(statusIndex, state.statuses.length - 1)];
+      statusIndex += 1;
+      await fulfillJson(route, 200, payload);
+      return;
+    }
+
+    if (url.pathname === `/api/scouting/runs/${RUN_ID}/candidates`) {
+      await fulfillJson(route, 200, state.candidatesOverride ?? candidates);
+      return;
+    }
+
+    await fulfillJson(route, 404, {});
+  });
+}
+
+async function signIn(page: Page, state: ApiState) {
+  await installApi(page, state);
+}
+
+test.describe('Discover', () => {
+  test('is built from the catalog and keeps Run disabled until the brief is valid', async ({ page }) => {
+    await signIn(page, { posts: [], statuses: [] });
+    await page.goto('/discover');
+
+    await expect(page.getByRole('heading', { name: 'Discover talent.' })).toBeVisible();
+    await expect(page.getByText('Synthetic demo data — not real player statistics.')).toBeVisible();
+    await expect(page.getByRole('option', { name: 'Inside forward' })).toBeAttached();
+    // The league is fixed context for this demo: shown as text, not offered as a choice.
+    await expect(page.getByText('Premier League', { exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: /Premier League/ })).toHaveCount(0);
+
+    const run = page.getByRole('button', { name: 'Run scouting' });
+    await expect(run).toBeDisabled();
+    await page.getByLabel('Scouting brief').fill(BRIEF);
+    await expect(run).toBeEnabled();
+  });
+
+  test('a double click submits exactly once and opens the run', async ({ page }) => {
+    const state: ApiState = { posts: [], statuses: [runStatus(completedRun, 'stored', validatedAssessment)] };
+    await signIn(page, state);
+    await page.goto('/discover');
+
+    await page.getByLabel('Scouting brief').fill(BRIEF);
+    await page.getByRole('button', { name: 'Run scouting' }).dblclick();
+
+    await expect(page).toHaveURL(new RegExp(`/scouting/${RUN_ID}$`));
+    expect(state.posts).toHaveLength(1);
+    expect(state.posts[0]?.['idempotencyKey']).toEqual(expect.any(String));
+  });
+
+  test('a dropped response recovers the existing run instead of creating another', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      dropFirstPost: true,
+    };
+    await signIn(page, state);
+    await page.goto('/discover');
+
+    await page.getByLabel('Scouting brief').fill(BRIEF);
+    await page.getByRole('button', { name: 'Run scouting' }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/scouting/${RUN_ID}$`));
+    expect(state.posts).toHaveLength(1);
+  });
+});
+
+test.describe('Shortlist', () => {
+  test('polls a running investigation, then shows the ranked shortlist and a separate assessment', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [
+        runStatus(runSummary({ runStatus: 'running' }), 'pending'),
+        runStatus(completedRun, 'stored', validatedAssessment),
+      ],
+    };
+    await signIn(page, state);
+    await page.goto(`/scouting/${RUN_ID}`);
+
+    await expect(page.getByRole('progressbar', { name: 'Investigation in progress' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Inside forward' })).toBeVisible();
+
+    const table = page.getByRole('table', { name: 'Ranked candidates with measured facts' });
+    await expect(table).toBeVisible();
+    await expect(table.getByRole('row')).toHaveCount(4);
+    await expect(table.getByText('Alex Morgan')).toBeVisible();
+    await expect(table.getByText('82.40')).toBeVisible();
+
+    const assessment = page.getByRole('region', { name: 'AI assessment' });
+    await expect(assessment.getByText('Interpretation written from the measured results above')).toBeVisible();
+    // Each candidate cites the same metric, so there are three matches; checking the first is enough here.
+    await expect(assessment.getByText('Goals per 90: 0.52').first()).toBeVisible();
+    await expect(assessment.getByText('Synthetic demo data; results are for testing only.')).toBeVisible();
+  });
+
+  test('keeps execution, scouting outcome and assessment state as separate fields', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(runSummary({ runStatus: 'completed', scoutingOutcome: 'insufficient_evidence' }), 'stored', abstainedAssessment)],
+      candidatesOverride: [],
+    };
+    await signIn(page, state);
+    await page.goto(`/scouting/${RUN_ID}`);
+
+    const summary = page.getByRole('status').filter({ hasText: 'Investigation' });
+    await expect(summary.getByText('Completed')).toBeVisible();
+    await expect(summary.getByText('Insufficient evidence')).toBeVisible();
+    await expect(summary.getByText('Stored, no claim made')).toBeVisible();
+  });
+
+  test('explains insufficient evidence as a genuine result, not an error', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(runSummary({ runStatus: 'completed', scoutingOutcome: 'insufficient_evidence' }), 'stored', abstainedAssessment)],
+      candidatesOverride: [],
+    };
+    await signIn(page, state);
+    await page.goto(`/scouting/${RUN_ID}`);
+
+    await expect(page.getByText('No candidate met the evidence requirements for this role.')).toBeVisible();
+    await expect(page.getByText('The measured evidence was below the requirement.')).toBeVisible();
+  });
+
+  test('reloading a run resumes it from the run id', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+    };
+    await signIn(page, state);
+    await page.goto(`/scouting/${RUN_ID}`);
+    await expect(page.getByRole('table', { name: 'Ranked candidates with measured facts' })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole('table', { name: 'Ranked candidates with measured facts' })).toBeVisible();
+  });
+
+  test('an expired session asks the person to sign in again, without exposing details', async ({ page }) => {
+    await signIn(page, { posts: [], statuses: [], statusHttp: 401 });
+    await page.goto(`/scouting/${RUN_ID}`);
+
+    await expect(page.getByText('Your session has ended. Sign in again to see this investigation.')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign in again' })).toBeVisible();
+  });
+
+  test('a run owned by someone else is shown as not available, the same as a missing run', async ({ page }) => {
+    await signIn(page, { posts: [], statuses: [], visibleRun: false });
+    await page.goto(`/scouting/${RUN_ID}`);
+
+    await expect(page.getByText('This investigation is not available to your account.')).toBeVisible();
+  });
+
+  test('a shortlist has no horizontal page scroll on a phone-width screen', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await signIn(page, { posts: [], statuses: [runStatus(completedRun, 'stored', validatedAssessment)] });
+    await page.goto(`/scouting/${RUN_ID}`);
+    // Phone width shows compact cards; the desktop table is hidden.
+    await expect(page.getByRole('list', { name: 'Ranked candidates with measured facts' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Ranked candidates with measured facts' })).toBeHidden();
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+
+  test('the completed shortlist has no WCAG 2.2 AA violations', async ({ page }) => {
+    await signIn(page, { posts: [], statuses: [runStatus(completedRun, 'stored', validatedAssessment)] });
+    await page.goto(`/scouting/${RUN_ID}`);
+    await expect(page.getByRole('table', { name: 'Ranked candidates with measured facts' })).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
+    expect(results.violations).toEqual([]);
+  });
+});

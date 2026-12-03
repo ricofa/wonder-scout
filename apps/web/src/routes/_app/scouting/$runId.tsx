@@ -1,8 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { UnavailablePage } from '../../../components/shared/UnavailablePage';
+import { RunShortlistPage } from '../../../features/scouting/RunShortlistPage';
 
 export const Route = createFileRoute('/_app/scouting/$runId')({
-  component: () => (
-    <UnavailablePage title="Scouting run" description="Scouting run details are not available in this release." />
-  ),
+  component: ScoutingRunRoute,
 });
+
+function ScoutingRunRoute() {
+  const { runId } = Route.useParams();
+  return <RunShortlistPage key={runId} runId={runId} />;
+}

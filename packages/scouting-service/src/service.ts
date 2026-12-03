@@ -35,6 +35,8 @@ export interface ScoutingRequest {
   ageMax: number;
   minMinutes?: number;
   limit: 3 | 4 | 5;
+  /** The user's scouting brief. Stored in `filters` so the run keeps the criteria it was created with. */
+  brief?: string;
   idempotencyKey?: string;
   traceId?: string;
 }
@@ -160,12 +162,15 @@ function buildQuery(request: ScoutingRequest, season: SeasonCode): ScoutingQuery
 }
 
 function buildFilters(request: ScoutingRequest): Record<string, unknown> {
-  return {
+  const filters: Record<string, unknown> = {
     ageMin: request.ageMin,
     ageMax: request.ageMax,
     minMinutes: request.minMinutes ?? null,
     limit: request.limit,
   };
+  // The brief is stored only when supplied, so runs created without one keep exactly their previous stored shape.
+  if (request.brief !== undefined) filters['brief'] = request.brief;
+  return filters;
 }
 
 function validateRequest(request: ScoutingRequest): void {

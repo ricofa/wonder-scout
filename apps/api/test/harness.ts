@@ -20,6 +20,10 @@ export interface HarnessOptions {
   /** Production cookie settings (Secure, __Secure- prefix). Default: development. */
   production?: boolean;
   baseURL?: string;
+  /** Database to use instead of the shared `_test` database. Must end with `_test` and already have the schema. */
+  databaseUrl?: string;
+  /** Players per position in the synthetic snapshot. Default 40 (enough peers for every role). */
+  playersPerPosition?: number;
 }
 
 export interface Harness {
@@ -40,7 +44,7 @@ export interface Harness {
  * lexical test double; the Qdrant production path is covered by methodology-runtime.test.ts.
  */
 export async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
-  const databaseUrl = testDatabaseUrl();
+  const databaseUrl = options.databaseUrl ?? testDatabaseUrl();
   const handle = openDb(databaseUrl);
   const methodology = new LexicalMethodologyRetriever(loadKnowledgeBase().chunks);
   const state: { steps: ScriptStep[]; timeoutMs: number | undefined } = {
@@ -76,7 +80,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const snapshot = await buildSyntheticSnapshot(handle.db, {
     label: `api-${randomUUID()}`,
     season: '2025-26',
-    playersPerPosition: 40,
+    playersPerPosition: options.playersPerPosition ?? 40,
     seed: 11,
   });
   return {

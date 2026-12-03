@@ -120,6 +120,47 @@ describe('scouting runs, results, watchlist and ownership', () => {
     expect(extra.status).toBe(400);
   });
 
+  it('stores the brief with the run and returns it with the run record', async () => {
+    const brief = 'Brief kept with the run for owner review of the criteria';
+    const key = `brief-${randomUUID()}`;
+    const res = await call(h, 'POST', '/api/scouting/runs', {
+      cookie: alice.cookie,
+      body: { ...runBody(h.snapshot.snapshot.id, key), brief },
+    });
+    expect(res.status).toBe(202);
+    const runId = ((await res.json()) as Envelope<{ runId: string }>).data.runId;
+
+    const read = await call(h, 'GET', `/api/scouting/runs/${runId}`, { cookie: alice.cookie });
+    expect(read.status).toBe(200);
+    const body = (await read.json()) as Envelope<{ run: { criteria: { brief: string | null } | null } }>;
+    expect(body.data.run.criteria?.brief).toBe(brief);
+  });
+
+  it('bounds the brief to 10–300 characters and refuses anything outside that range', async () => {
+    const tooShort = await call(h, 'POST', '/api/scouting/runs', {
+      cookie: alice.cookie,
+      body: { ...runBody(h.snapshot.snapshot.id, `short-${randomUUID()}`), brief: 'too short' },
+    });
+    expect(tooShort.status).toBe(400);
+    expect(((await tooShort.json()) as ErrorEnvelope).error.code).toBe('request_invalid');
+
+    const tooLong = await call(h, 'POST', '/api/scouting/runs', {
+      cookie: alice.cookie,
+      body: { ...runBody(h.snapshot.snapshot.id, `long-${randomUUID()}`), brief: 'x'.repeat(301) },
+    });
+    expect(tooLong.status).toBe(400);
+    expect(((await tooLong.json()) as ErrorEnvelope).error.code).toBe('request_invalid');
+  });
+
+  it('refuses a season that does not match the snapshot season and starts no run', async () => {
+    const res = await call(h, 'POST', '/api/scouting/runs', {
+      cookie: alice.cookie,
+      body: { ...runBody(h.snapshot.snapshot.id, `season-${randomUUID()}`), season: '2026-27' },
+    });
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as ErrorEnvelope).error.code).toBe('season_mismatch');
+  });
+
   it('does not let a user read another user’s run, assessment or candidates', async () => {
     const status = await call(h, 'GET', `/api/scouting/runs/${aliceRunId}`, { cookie: bob.cookie });
     expect(status.status).toBe(404);

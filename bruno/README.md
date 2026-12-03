@@ -9,7 +9,7 @@ identity (`/api/me`), scouting runs, watchlist CRUD, and negative and security c
 | --- | --- | --- |
 | `health/` | `GET /api/health` envelope | no |
 | `auth/` | sign-up (Alice and Bob), wrong password, sign-in, session, `/api/me` identity for each account | no |
-| `scouting/` | list runs; create run, poll until stored, candidates, assessment | **yes** (`create-run`, `poll-run`, `candidates-and-assessment`, `assessment`) |
+| `scouting/` | Discover catalog (roles, seasons, availability, thresholds); list runs; create run, poll until stored, candidates, assessment | catalog and list: no. **Yes** for `create-run`, `poll-run`, `candidates-and-assessment`, `assessment` |
 | `watchlist/` | add, list, update note, delete | depends on a run, so it runs with the live flow (`llm` tag) |
 | `security/` | no session, CSRF origin, spoofed `X-Forwarded-For`, malformed JSON, oversized body, invalid input, unknown ids | no |
 | `security/` (live) | cross-user isolation, same-key replay | no new call, but needs a run created by the live flow (`llm` tag) |

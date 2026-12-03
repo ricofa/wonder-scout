@@ -1,4 +1,15 @@
-import type { AgentAssessment, AbstentionReason, VerifiedAssessment } from './contracts.js';
+import {
+  checkAgeLimitation,
+  checkLimitation,
+  checkSummary,
+  computeMeasuredComparisons,
+  derivedLimitations,
+  type AbstentionReason,
+  type MeasuredComparison,
+  type Normalization,
+  type VerifiedAssessment,
+} from '@wonderscout/shared';
+import type { AgentAssessment } from './contracts.js';
 import { parsePlayerStatsResult, type ToolInvocation } from './tool-evidence.js';
 
 /** A retrieved methodology passage, as stored when cited. */
@@ -11,6 +22,16 @@ export interface EngineCandidate {
   fitScore: number | null;
   /** Metric keys the role requires. Claims outside this set are refused. */
   allowedMetricKeys: ReadonlySet<string>;
+  /** The engine's stored age, from the persisted run result. Absent when unknown; then no age limitation is refused. */
+  age?: number | undefined;
+  /** The engine's stored evidence per metric. Absent when the evidence is unknown; then nothing is compared on it. */
+  metricEvidence?: ReadonlyMap<string, EngineMetricEvidence>;
+}
+
+/** The engine's comparable value for one metric. `normalizedValue` is per-90 for counts and the rate itself otherwise. */
+export interface EngineMetricEvidence {
+  normalization: Normalization;
+  normalizedValue: number;
 }
 
 export type ValidationResult =
@@ -55,8 +76,19 @@ export function validateAgentAssessment(input: {
     if (reasons.length > 0) return { ok: false, reasons };
     return {
       ok: true,
-      assessment: { verdict: 'insufficient_evidence', candidates: [], limitations: assessment.limitations, methodologyRefs },
+      assessment: {
+        verdict: 'insufficient_evidence',
+        candidates: [],
+        limitations: assessment.limitations,
+        methodologyRefs,
+        comparisons: [],
+      },
     };
+  }
+
+  // Free-text checks run on every Agent summary, even one whose claims already failed, so a rejection lists all faults.
+  for (const candidate of assessment.candidates) {
+    reasons.push(...checkSummary(candidate.summary));
   }
 
   const verified: VerifiedAssessment['candidates'] = [];
@@ -107,11 +139,51 @@ export function validateAgentAssessment(input: {
     });
   }
 
+  // Limitations are checked against the normalisation the engine stored for every claimed value. If any value's
+  // normalisation is unknown, no contradiction can be shown, so no limitation is refused on that ground.
+  const normalizations = verified.flatMap((v) =>
+    v.claims.map((claim) => byId.get(v.playerId)?.metricEvidence?.get(claim.metricKey)?.normalization),
+  );
+  const knownNormalizations = normalizations.every((n): n is Normalization => n !== undefined) ? normalizations : [];
+  const everyCandidateHasAge = input.engineCandidates.every((c) => c.age !== undefined);
+  for (const limitation of assessment.limitations) {
+    reasons.push(...checkLimitation(limitation, knownNormalizations));
+    reasons.push(...checkAgeLimitation(limitation, everyCandidateHasAge));
+  }
+
   if (reasons.length > 0) return { ok: false, reasons };
+
+  const limitations = [...assessment.limitations];
+  const ages = everyCandidateHasAge ? input.engineCandidates.map((c) => c.age as number) : null;
+  for (const line of derivedLimitations(knownNormalizations, ages)) {
+    if (!limitations.includes(line)) limitations.push(line);
+  }
   return {
     ok: true,
-    assessment: { verdict: assessment.verdict, candidates: verified, limitations: assessment.limitations, methodologyRefs },
+    assessment: {
+      verdict: assessment.verdict,
+      candidates: verified,
+      limitations,
+      methodologyRefs,
+      comparisons: computeComparisons(input.engineCandidates),
+    },
   };
+}
+
+/**
+ * Measured comparisons for the stored assessment, from the engine evidence of the whole shortlist. A metric counts only
+ * when the role requires it for every candidate. The computation itself lives in `@wonderscout/shared`, where the read
+ * path also uses it for abstained runs.
+ */
+export function computeComparisons(shortlist: readonly EngineCandidate[]): MeasuredComparison[] {
+  return computeMeasuredComparisons(
+    shortlist.map((candidate) => ({
+      playerId: candidate.playerId,
+      values: [...(candidate.metricEvidence ?? new Map()).entries()]
+        .filter(([metricKey]) => candidate.allowedMetricKeys.has(metricKey))
+        .map(([metricKey, evidence]) => ({ metricKey, normalization: evidence.normalization, normalizedValue: evidence.normalizedValue })),
+    })),
+  );
 }
 
 function isPlayerInput(input: unknown, playerId: string): boolean {
