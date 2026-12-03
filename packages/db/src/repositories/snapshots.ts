@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../client.js';
 import { dataSnapshots, playerSeasonStats, sourceRecords } from '../schema/index.js';
 import { one, required } from './util.js';
@@ -99,6 +99,41 @@ export async function listSnapshotScope(db: Db, input: { seasonId: string; snaps
     .select()
     .from(playerSeasonStats)
     .where(and(eq(playerSeasonStats.seasonId, input.seasonId), eq(playerSeasonStats.snapshotId, input.snapshotId)));
+}
+
+/** Season-scoped stat rows of the given players in one snapshot and season. Read-only. */
+export async function listPlayerSeasonStatsForPlayers(
+  db: Db,
+  input: { seasonId: string; snapshotId: string; playerIds: readonly string[] },
+): Promise<PlayerSeasonStat[]> {
+  if (input.playerIds.length === 0) return [];
+  return db
+    .select()
+    .from(playerSeasonStats)
+    .where(
+      and(
+        eq(playerSeasonStats.seasonId, input.seasonId),
+        eq(playerSeasonStats.snapshotId, input.snapshotId),
+        inArray(playerSeasonStats.playerId, [...input.playerIds]),
+      ),
+    );
+}
+
+/**
+ * One player's season-scoped stat rows across the given snapshots. Each row keeps its own season and snapshot; nothing
+ * is pooled here. Read-only.
+ */
+export async function listPlayerSeasonStatsHistory(
+  db: Db,
+  input: { playerId: string; snapshotIds: readonly string[] },
+): Promise<PlayerSeasonStat[]> {
+  if (input.snapshotIds.length === 0) return [];
+  return db
+    .select()
+    .from(playerSeasonStats)
+    .where(
+      and(eq(playerSeasonStats.playerId, input.playerId), inArray(playerSeasonStats.snapshotId, [...input.snapshotIds])),
+    );
 }
 
 /** Counts stat rows for a snapshot. Used by integrity tests to prove a snapshot is not mixed with another. */

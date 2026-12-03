@@ -243,6 +243,15 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
   - Legacy stored assessments (67992620, 58bd167f, 5d7afeea, 2803f7f0) would be refused by the current rules; they are labelled legacy and their text is collapsed by default. Nothing is rewritten.
 - **Acceptance criteria:** An owner-reviewed real-model run with reviewable text, judged against the engine evidence.
 
+## TD-21 Historical seasons and dossier percentiles have no calibration
+
+- **Priority:** P3
+- **Status:** Open (documented limitation of Prompt 19)
+- **Target milestone:** Watchlist/History milestone, or earlier if a trend view is requested
+- **Context:** The dossier lists stored seasons per player as separate rows. Each row carries only the team, position group and minutes stored for that season. No per-season metric values or percentiles are shown, and no trend is drawn. Percentiles on the dossier and Compare views come from the run's own peer group and season only; they are not calibrated across seasons, so they must not be read as a history.
+- **Consequences:** Users cannot see whether a player improved or declined. Compare never mixes seasons: a selection that spans seasons shows a warning and no radar.
+- **Acceptance criteria:** An owner-approved design for per-season evidence with its own peer populations, before any trend or cross-season radar is shown.
+
 ## Evidence log
 
 | Date | Item | Evidence |
@@ -314,3 +323,10 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 18 final verification: browser (matched origin) | Harness on 3100 with origin 5174 and Vite on 5174, temporary config outside the repo. First run 27/33: six Shortlist tests failed because the e2e `runStatus` helper returned the pre-18 shape, which the strict read contract rejects (page showed "could not load this investigation"). Fixed the helper in `apps/web/e2e/scouting.spec.ts` (test fixture only, no app code). Rerun 33/33 on `ScriptedModel`. |
 | 2026-12-03 | Prompt 18 final verification: Bruno | `bru run --exclude-tags=llm` against the harness, `baseUrl` 3100 (not the owner's live API on 3000), `origin` 5174: 19/19 requests, 35/35 assertions, 2/2 tests. Password passed through the environment, not written to a file. The LLM flow was not run (no paid inference). |
 | 2026-12-03 | Prompt 18 final verification: inference and quality | Zero paid calls. Every model call on `ScriptedModel`. No assessment regenerated or rewritten. AI assessment quality is **not yet revalidated**: the deterministic checks do not prove the remaining prose is true (TD-20). |
+| 2026-12-03 | Prompt 19: API integration | `apps/api/test/dossier.test.ts` (7) and `scouting.test.ts` together 20/20 on the `_test` database. Covers 200 with `PlayerDossierSchema`, team name from the stored row, 404 for another user's run, 404 for a non-candidate, 404 for a malformed id (the app's existing convention), 401 without a session, and no new Agent attempt on repeated dossier reads. |
+| 2026-12-03 | Prompt 19: unit and component | `apps/web` feature tests 84/84 (new `compare-model.test.ts` 13/13; `CandidateList.test.tsx` extended for dossier links and the three-player limit). `packages/shared` 20/20, `packages/scouting-service` 60/60. Typecheck exit 0 for api, web, shared, db and scouting-service. |
+| 2026-12-03 | Prompt 19: browser | `apps/web/e2e/scouting.spec.ts` 18/18 on Vite 5174 with `VITE_API_BASE_URL` set to the harness on 3100 and `PLAYWRIGHT_BASE_URL` 5174. Seven Dossier and Compare cases are new. Browser stubs only; the spec records no `POST` on dossier or compare journeys. Radar screenshot checked visually. |
+| 2026-12-03 | Prompt 19: inference | No paid calls, no Agent run, no assessment regenerated. The dossier reads stored rows and the stored assessment from the run status. Bruno and harness counters were not run for this prompt. |
+| 2026-12-03 | Prompt 19: known limits | Radar only uses percentiles from the same peer group and basis; no per-season calibration. Historical rows show stored minutes only. Sidebar Compare entry still reads "soon". AI assessment quality remains **not revalidated** (TD-20). |
+| 2026-12-03 | Prompt 19 closure: sidebar and labels | Sidebar Compare entry enabled (empty-selection state explains how to choose players). Unknown metric keys now show a readable label (`tackles_per90` → "Tackles per 90"); the raw key is still the stored value. `compare-model.test.ts` and `metric-label.test.ts` cover it. Supersedes the "still reads soon" note above. |
+| 2026-12-03 | Prompt 19 closure: verification | `pnpm verify` exit 0 with `.env` loaded by name (values not printed), `TEST_DATABASE_URL` on `_test`. Web unit/component 101/101 after the label change. e2e `scouting.spec.ts` and `smoke.spec.ts` 40/40 on matched origin 5174, harness 3100, zero paid calls. Dossier screenshot reviewed. Historical limits recorded as TD-21. |

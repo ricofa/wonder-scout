@@ -11,7 +11,7 @@ export interface NavItem {
 export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/discover', label: 'Discover', icon: Compass, available: true },
   { to: '/scouting', label: 'Scouting runs', icon: ClipboardList, available: false },
-  { to: '/compare', label: 'Compare', icon: GitCompare, available: false },
+  { to: '/compare', label: 'Compare', icon: GitCompare, available: true },
   { to: '/watchlist', label: 'Watchlist', icon: Star, available: false },
 ];
 

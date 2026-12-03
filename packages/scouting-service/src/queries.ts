@@ -3,9 +3,12 @@ import {
   findRunById,
   findSeasonById,
   listAttemptsForRun,
+  listPlayerSeasonStatsForPlayers,
+  listPlayerSeasonStatsHistory,
   listPlayersByIds,
   listRunCandidates,
   listRunsForUser,
+  listTeamsByIds,
   type Db,
   type ScoutingAssessment,
   type ScoutingCandidate,
@@ -23,6 +26,7 @@ import {
 } from '@wonderscout/shared';
 import { requirePrincipal, isUuid, type ScoutingContext } from './context.js';
 import { ScoutingServiceError } from './errors.js';
+import { listSyntheticActiveSnapshots } from './read-model.js';
 
 /**
  * Read-only scouting queries for the future MCP and API layers. This module never writes and never runs the engine.
@@ -58,6 +62,8 @@ export interface CandidateView {
   playerId: string;
   /** Display name from the player record. Null only if the player row is missing (never a fabricated name). */
   displayName: string | null;
+  /** Team of the run's season and snapshot, from the stored stat row. Null when no row records a team. */
+  teamName: string | null;
   /** Age at the run's evaluation date, from the engine output. Null when the run output does not carry it. */
   age: number | null;
   /** Modal position from the engine evidence. Null when absent. */
@@ -105,14 +111,90 @@ export async function getRunForPrincipal(db: Db, ctx: ScoutingContext, runId: st
     throw new ScoutingServiceError('run_not_found', 'no run with that id is visible to this principal');
   }
   const candidates = await listRunCandidates(db, run.id);
-  const players = await listPlayersByIds(db, candidates.map((c) => c.playerId));
+  const playerIds = candidates.map((c) => c.playerId);
+  const players = await listPlayersByIds(db, playerIds);
   const names = new Map(players.map((p) => [p.id, p.displayName]));
+  const teams = await teamNamesOf(db, { seasonId: run.seasonId, snapshotId: run.snapshotId, playerIds });
   const ages = engineAges(run.result);
   const season = await findSeasonById(db, run.seasonId);
   return {
     run: toSummary(run, season?.code ?? null),
-    candidates: candidates.map((row) => toCandidateView(row, names, ages)),
+    candidates: candidates.map((row) => toCandidateView(row, names, ages, teams)),
   };
+}
+
+/** Team names of the given players in one run's season and snapshot. A player with no team row gets no entry. */
+async function teamNamesOf(
+  db: Db,
+  input: { seasonId: string; snapshotId: string; playerIds: readonly string[] },
+): Promise<Map<string, string>> {
+  const rows = await listPlayerSeasonStatsForPlayers(db, input);
+  const teamIds = [...new Set(rows.map((r) => r.teamId).filter((id): id is string => id !== null))];
+  const teams = new Map((await listTeamsByIds(db, teamIds)).map((t) => [t.id, t.canonicalName]));
+  const out = new Map<string, string>();
+  for (const row of rows) {
+    const name = row.teamId === null ? undefined : teams.get(row.teamId);
+    if (name !== undefined && !out.has(row.playerId)) out.set(row.playerId, name);
+  }
+  return out;
+}
+
+/** The Dossier context of one candidate: the run's own candidate view plus season-scoped history. */
+export interface PlayerDossier {
+  run: RunSummary;
+  candidate: CandidateView;
+  historicalSeasons: HistoricalSeasonView[];
+}
+
+export interface HistoricalSeasonView {
+  seasonCode: string;
+  snapshotId: string;
+  teamName: string | null;
+  positionGroup: 'GK' | 'DEF' | 'MID' | 'FWD' | null;
+  minutes: number;
+}
+
+/**
+ * One candidate of a run, with season-scoped history. History comes from the run's own snapshot and from active
+ * synthetic snapshots; each row keeps its season and snapshot and is never pooled or trended. Read-only: this never
+ * runs the Agent, the engine or a model.
+ */
+export async function getPlayerDossierForPrincipal(
+  db: Db,
+  ctx: ScoutingContext,
+  runId: string,
+  playerId: string,
+): Promise<PlayerDossier> {
+  const detail = await getRunForPrincipal(db, ctx, runId);
+  const candidate = detail.candidates.find((c) => c.playerId === playerId);
+  if (!candidate) {
+    throw new ScoutingServiceError('candidate_not_found', 'this player is not a candidate of this run');
+  }
+
+  const snapshotIds = new Set<string>([detail.run.snapshotId]);
+  for (const snapshot of await listSyntheticActiveSnapshots(db)) snapshotIds.add(snapshot.id);
+  const rows = await listPlayerSeasonStatsHistory(db, { playerId, snapshotIds: [...snapshotIds] });
+
+  const seasonCodes = new Map<string, string>();
+  const teamIds = [...new Set(rows.map((r) => r.teamId).filter((id): id is string => id !== null))];
+  const teams = new Map((await listTeamsByIds(db, teamIds)).map((t) => [t.id, t.canonicalName]));
+  const historicalSeasons: HistoricalSeasonView[] = [];
+  for (const row of rows) {
+    if (!seasonCodes.has(row.seasonId)) {
+      const season = await findSeasonById(db, row.seasonId);
+      if (!season) continue;
+      seasonCodes.set(row.seasonId, season.code);
+    }
+    historicalSeasons.push({
+      seasonCode: seasonCodes.get(row.seasonId) ?? '',
+      snapshotId: row.snapshotId,
+      teamName: row.teamId === null ? null : (teams.get(row.teamId) ?? null),
+      positionGroup: row.positionGroup,
+      minutes: row.minutes,
+    });
+  }
+  historicalSeasons.sort((a, b) => a.seasonCode.localeCompare(b.seasonCode) || a.snapshotId.localeCompare(b.snapshotId));
+  return { run: detail.run, candidate, historicalSeasons };
 }
 
 function criteriaOf(filters: unknown): RunCriteria | null {
@@ -154,13 +236,19 @@ function toSummary(run: ScoutingRun, season: string | null = null): RunSummary {
   };
 }
 
-function toCandidateView(row: ScoutingCandidate, names: Map<string, string>, ages: Map<string, number>): CandidateView {
+function toCandidateView(
+  row: ScoutingCandidate,
+  names: Map<string, string>,
+  ages: Map<string, number>,
+  teams: Map<string, string>,
+): CandidateView {
   const evidence = Array.isArray(row.evidence) ? (row.evidence as { position?: unknown; minutesPlayed?: unknown }[]) : [];
   const first = evidence[0];
   return {
     rank: row.rank,
     playerId: row.playerId,
     displayName: names.get(row.playerId) ?? null,
+    teamName: teams.get(row.playerId) ?? null,
     age: ages.get(row.playerId) ?? null,
     position: typeof first?.position === 'string' ? first.position : null,
     minutesPlayed: typeof first?.minutesPlayed === 'number' ? first.minutesPlayed : null,

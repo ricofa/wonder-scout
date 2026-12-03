@@ -89,6 +89,7 @@ const candidates = PLAYER_IDS.map((playerId, index) => ({
   displayName: ['Alex Morgan', 'Sam Reyes', 'Jordan Kim'][index],
   age: 19 + index,
   position: 'FWD',
+  teamName: ['Synthetic FC', 'Demo United', 'Test Town'][index],
   minutesPlayed: 1200 + index * 100,
   fitScore: [82.4, 77.1, 71.05][index],
   evidence: [],
@@ -99,6 +100,37 @@ const candidates = PLAYER_IDS.map((playerId, index) => ({
       { metricKey: 'passes_per90', peerCount: 26 },
     ],
   },
+}));
+
+/** Candidates with engine evidence for the Dossier and Compare journeys. Each metric is on one basis and population. */
+const METRICS = [
+  { key: 'goals_per90', label: 'Goals per 90', direction: 'higher' },
+  { key: 'passes_per90', label: 'Passes per 90', direction: 'higher' },
+  { key: 'tackles_per90', label: 'Tackles per 90', direction: 'higher' },
+] as const;
+
+function evidenceFor(playerId: string, index: number) {
+  return METRICS.map((metric, metricIndex) => ({
+    type: 'player_stat',
+    playerId,
+    season: '2025-26',
+    position: 'FWD',
+    metricKey: metric.key,
+    normalization: 'per90',
+    rawValue: 0.4 + index * 0.1 + metricIndex * 0.05,
+    normalizedValue: 0.4 + index * 0.1 + metricIndex * 0.05,
+    sourceRecordId: `src-${index}-${metric.key}`,
+    minutesSourceRecordId: `min-${index}`,
+    minutesPlayed: 1200 + index * 100,
+    direction: metric.direction,
+    percentile: 40 + index * 15 + metricIndex * 5,
+    peerCount: 24,
+  }));
+}
+
+const richCandidates = candidates.map((candidate, index) => ({
+  ...candidate,
+  evidence: evidenceFor(candidate.playerId, index),
 }));
 
 const validatedAssessment = {
@@ -258,6 +290,27 @@ async function installApi(page: Page, state: ApiState) {
       return;
     }
 
+    const dossierMatch = new RegExp(`^/api/scouting/runs/${RUN_ID}/players/([0-9a-f-]{36})$`).exec(url.pathname);
+    if (dossierMatch && method === 'GET') {
+      // Read-only: the stub records no POST and no assessment write, mirroring the API guarantee.
+      const pool = state.candidatesOverride ?? candidates;
+      const candidate = pool.find((c) => (c as { playerId: string }).playerId === dossierMatch[1]) as
+        | (typeof candidates)[number]
+        | undefined;
+      if (!candidate) {
+        await fulfillJson(route, 404, { error: { code: 'not_found', message: 'resource not found' }, request_id: 'r' });
+        return;
+      }
+      await fulfillJson(route, 200, {
+        run: completedRun,
+        candidate,
+        historicalSeasons: [
+          { seasonCode: '2025-26', snapshotId: SNAPSHOT_ID, teamName: candidate.teamName, positionGroup: 'FWD', minutes: candidate.minutesPlayed },
+        ],
+      });
+      return;
+    }
+
     await fulfillJson(route, 404, {});
   });
 }
@@ -332,7 +385,7 @@ test.describe('Shortlist', () => {
     const table = page.getByRole('table', { name: 'Ranked candidates with measured facts' });
     await expect(table).toBeVisible();
     await expect(table.getByRole('row')).toHaveCount(4);
-    await expect(table.getByText('Alex Morgan')).toBeVisible();
+    await expect(table.getByRole('link', { name: 'Alex Morgan' })).toBeVisible();
     await expect(table.getByText('82.40')).toBeVisible();
 
     const assessment = page.getByRole('region', { name: 'AI assessment' });
@@ -419,3 +472,107 @@ test.describe('Shortlist', () => {
     expect(results.violations).toEqual([]);
   });
 });
+
+test.describe('Dossier and Compare', () => {
+  const [ALEX, SAM, JORDAN] = PLAYER_IDS as [string, string, string];
+
+  test('shortlist selection is kept in the URL and feeds Compare, with at most three players', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+    };
+    await signIn(page, state);
+    await page.goto(`/scouting/${RUN_ID}`);
+
+    const table = page.getByRole('table', { name: 'Ranked candidates with measured facts' });
+    await table.getByRole('row').nth(1).getByRole('checkbox').check();
+    await table.getByRole('row').nth(2).getByRole('checkbox').check();
+    await table.getByRole('row').nth(3).getByRole('checkbox').check();
+    await expect(page).toHaveURL(new RegExp(`selected=${ALEX}%2C${SAM}%2C${JORDAN}|selected=${ALEX},${SAM},${JORDAN}`));
+    await expect(page.getByText('3 of 3 selected for comparison.')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Compare selected' }).click();
+    await expect(page).toHaveURL(/\/compare\?/);
+    await expect(page.getByRole('heading', { name: 'Compare', level: 1 })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Measured values for the selected players' })).toBeVisible();
+    expect(state.posts).toHaveLength(0);
+  });
+
+  test('Compare draws the radar and keeps the exact values in the table', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+    };
+    await signIn(page, state);
+    await page.goto(`/compare?runId=${RUN_ID}&players=${ALEX},${SAM}`);
+
+    const radar = page.getByRole('img', { name: 'Percentile profile of the selected players' });
+    await expect(radar).toBeVisible();
+    await expect(radar.locator('polygon')).toHaveCount(2);
+    const table = page.getByRole('table', { name: 'Measured values for the selected players' });
+    await expect(table.getByRole('rowheader', { name: 'Goals per 90' })).toBeVisible();
+    await expect(table.getByText('0.40', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Alex Morgan' }).first()).toHaveAttribute('href', new RegExp(`/players/${ALEX}`));
+    await page.screenshot({ path: test.info().outputPath('compare-radar.png'), fullPage: true });
+  });
+
+  test('Compare explains a single selection and drops players who are not in the run', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+    };
+    await signIn(page, state);
+    await page.goto(`/compare?runId=${RUN_ID}&players=${ALEX},44444444-4444-4444-8444-444444444444`);
+
+    await expect(page.getByText('One selected player is not a candidate of this investigation')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Select at least two players' })).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Percentile profile of the selected players' })).toHaveCount(0);
+  });
+
+  test('Compare without a run asks for a shortlist first', async ({ page }) => {
+    await signIn(page, { posts: [], statuses: [] });
+    await page.goto('/compare');
+    await expect(page.getByText('Choose up to three players in a shortlist')).toBeVisible();
+  });
+
+  test('Dossier shows stored facts, the stored assessment for this player and separate history, and makes no model call', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+    };
+    await signIn(page, state);
+    await page.goto(`/players/${ALEX}?runId=${RUN_ID}`);
+
+    await expect(page.getByRole('heading', { name: 'Alex Morgan', level: 1 })).toBeVisible();
+    const facts = page.getByRole('region', { name: 'Measured facts' });
+    await expect(facts.getByRole('row')).toHaveCount(4);
+    await expect(facts.getByRole('rowheader', { name: /Goals per 90/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'AI assessment for this player' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Historical seasons' }).getByText('2025/26')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Data notice' })).toBeVisible();
+    expect(state.posts).toHaveLength(0);
+    await page.screenshot({ path: test.info().outputPath('dossier.png'), fullPage: true });
+  });
+
+  test('Dossier for a player who is not in the run shows a not-found state, not a dossier', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+    };
+    await signIn(page, state);
+    await page.goto(`/players/44444444-4444-4444-8444-444444444444?runId=${RUN_ID}`);
+    await expect(page.getByRole('alert')).toContainText('could not be loaded');
+  });
+
+  test('Dossier without a run context explains how to open it', async ({ page }) => {
+    await signIn(page, { posts: [], statuses: [] });
+    await page.goto(`/players/${ALEX}`);
+    await expect(page.getByText('Open a dossier from a shortlist')).toBeVisible();
+  });
+});
+
