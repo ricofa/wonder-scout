@@ -4,6 +4,7 @@ import { Alert } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
 import { MAX_COMPARE } from '../compare/compare-model';
+import { WatchlistSaveButton } from '../watchlist/WatchlistSaveButton';
 import { formatMeasure } from './labels';
 
 /**
@@ -102,6 +103,7 @@ export function CandidateTable({
               <th scope="col" className="px-3 py-2 font-medium">Minutes</th>
               <th scope="col" className="px-3 py-2 font-medium">Fit</th>
               <th scope="col" className="px-3 py-2 font-medium">Coverage</th>
+              <th scope="col" className="px-3 py-2 font-medium">Watchlist</th>
             </tr>
           </thead>
           <tbody>
@@ -126,6 +128,9 @@ export function CandidateTable({
                   <FitScore value={candidate.fitScore} />
                 </td>
                 <td className="px-3 py-3 text-muted-foreground">{coverageText(candidate)}</td>
+                <td className="px-3 py-3">
+                  <WatchlistSaveButton runId={runId} playerId={candidate.playerId} name={candidate.displayName ?? 'this candidate'} compact />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -173,6 +178,7 @@ export function CandidateTable({
                 <dd className="text-muted-foreground">{coverageText(candidate)}</dd>
               </div>
             </dl>
+            <WatchlistSaveButton runId={runId} playerId={candidate.playerId} name={candidate.displayName ?? 'this candidate'} compact />
           </li>
         ))}
       </ol>

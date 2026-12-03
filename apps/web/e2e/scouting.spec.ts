@@ -182,6 +182,10 @@ interface ApiState {
   statusHttp?: number;
   visibleRun?: boolean;
   candidatesOverride?: unknown[];
+  /** Saved candidates. The stub mutates this list the way the API does. */
+  watchlist?: Record<string, unknown>[];
+  /** When true, earlier investigations are listed without any submission in this session. */
+  historyRuns?: boolean;
 }
 
 async function fulfillJson(route: Route, status: number, data: unknown) {
@@ -247,9 +251,56 @@ async function installApi(page: Page, state: ApiState) {
       return;
     }
 
+    if (url.pathname.startsWith('/api/watchlist')) {
+      const entries = (state.watchlist ??= []);
+      const entryPath = /^\/api\/watchlist\/([0-9a-f-]{36})$/.exec(url.pathname);
+      if (url.pathname === '/api/watchlist' && method === 'GET') {
+        await fulfillJson(route, 200, { entries, total: entries.length, limit: 20, offset: 0 });
+        return;
+      }
+      if (url.pathname === '/api/watchlist' && method === 'POST') {
+        const body = JSON.parse(request.postData() ?? '{}') as { runId: string; playerId: string };
+        const existing = entries.find((e) => e['playerId'] === body.playerId && e['runId'] === body.runId);
+        if (existing) {
+          await fulfillJson(route, 200, existing);
+          return;
+        }
+        const entry = {
+          entryId: `e0000000-0000-4000-8000-${String(entries.length + 1).padStart(12, '0')}`,
+          runId: body.runId,
+          playerId: body.playerId,
+          roleId: completedRun.roleId,
+          snapshotId: SNAPSHOT_ID,
+          snapshotAsOf: '2026-05-31',
+          note: null,
+          savedAt: new Date().toISOString(),
+        };
+        entries.push(entry);
+        await fulfillJson(route, 201, entry);
+        return;
+      }
+      if (entryPath && method === 'PATCH') {
+        const body = JSON.parse(request.postData() ?? '{}') as { note: string | null };
+        const entry = entries.find((e) => e['entryId'] === entryPath[1]);
+        if (!entry) {
+          await fulfillJson(route, 404, { error: { code: 'watchlist_entry_not_found', message: 'x' }, request_id: 'r' });
+          return;
+        }
+        entry['note'] = body.note;
+        await fulfillJson(route, 200, entry);
+        return;
+      }
+      if (entryPath && method === 'DELETE') {
+        const index = entries.findIndex((e) => e['entryId'] === entryPath[1]);
+        if (index >= 0) entries.splice(index, 1);
+        await route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': APP, 'Access-Control-Allow-Credentials': 'true' } });
+        return;
+      }
+    }
+
     if (url.pathname === '/api/scouting/runs' && method === 'GET') {
       // A run appears in the list once a submission has reached the server, as it would in production.
-      const list = state.posts.length > 0 ? [runSummary()] : [];
+      const list = state.posts.length > 0 ? [runSummary()] : state.historyRuns === true ? [completedRun] : [];
       await fulfillJson(route, 200, list);
       return;
     }
@@ -576,3 +627,97 @@ test.describe('Dossier and Compare', () => {
   });
 });
 
+test.describe('Watchlist and History', () => {
+  const [ALEX, SAM] = PLAYER_IDS as [string, string];
+
+  test('saves a shortlisted candidate, then edits, removes and reopens it from the Watchlist', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+      watchlist: [],
+    };
+    await signIn(page, state);
+    await page.goto(`/scouting/${RUN_ID}`);
+
+    await page.getByRole('button', { name: 'Save Alex Morgan' }).click();
+    await expect(page.getByRole('button', { name: 'Save Alex Morgan' })).toHaveCount(0);
+    await expect(page.getByRole('row').nth(1).getByRole('status')).toHaveText(/^Saved/);
+    expect(state.watchlist).toHaveLength(1);
+
+    await page.getByRole('link', { name: 'Watchlist' }).click();
+    await expect(page).toHaveURL(/\/watchlist$/);
+    await expect(page.getByRole('heading', { name: 'Watchlist', level: 1 })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Alex Morgan' })).toHaveAttribute('href', new RegExp(`/players/${ALEX}`));
+
+    await page.screenshot({ path: test.info().outputPath('watchlist.png'), fullPage: true });
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await page.getByRole('textbox').fill('Strong in the air.');
+    await page.getByRole('button', { name: 'Save note' }).click();
+    await expect(page.getByText('Note saved.')).toBeVisible();
+    await expect(page.getByText('Strong in the air.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Remove' }).click();
+    const confirm = page.getByRole('group', { name: 'Confirm removal of Alex Morgan' });
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    expect(state.watchlist).toHaveLength(1);
+    await page.getByRole('button', { name: 'Remove' }).click();
+    await page.getByRole('group', { name: 'Confirm removal of Alex Morgan' }).getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByRole('heading', { name: 'No saved players yet' })).toBeVisible();
+    expect(state.watchlist).toHaveLength(0);
+    expect(state.posts).toHaveLength(0);
+  });
+
+  test('reopens a saved player dossier from the Watchlist and saves another candidate from the dossier', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+      watchlist: [
+        {
+          entryId: 'e0000000-0000-4000-8000-000000000001',
+          runId: RUN_ID,
+          playerId: ALEX,
+          roleId: completedRun.roleId,
+          snapshotId: SNAPSHOT_ID,
+          snapshotAsOf: '2026-05-31',
+          note: null,
+          savedAt: new Date().toISOString(),
+        },
+      ],
+    };
+    await signIn(page, state);
+    await page.goto('/watchlist');
+    await page.getByRole('link', { name: 'Reopen dossier' }).click();
+    await expect(page).toHaveURL(new RegExp(`/players/${ALEX}\\?runId=${RUN_ID}`));
+    await expect(page.getByRole('heading', { name: 'Alex Morgan', level: 1 })).toBeVisible();
+    // Already saved: the dossier shows the saved state and offers no second save.
+    await expect(page.getByText('Saved to watchlist')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Save to watchlist/ })).toHaveCount(0);
+
+    await page.goto(`/players/${SAM}?runId=${RUN_ID}`);
+    await page.getByRole('button', { name: /Save to watchlist/ }).click();
+    await expect(page.getByText('Saved to watchlist')).toBeVisible();
+    expect(state.watchlist).toHaveLength(2);
+    expect(state.posts).toHaveLength(0);
+  });
+
+  test('lists earlier investigations and reopens one read-only, without starting a run', async ({ page }) => {
+    const state: ApiState = {
+      posts: [],
+      statuses: [runStatus(completedRun, 'stored', validatedAssessment)],
+      candidatesOverride: richCandidates,
+      historyRuns: true,
+    };
+    await signIn(page, state);
+    await page.goto('/scouting');
+
+    await expect(page.getByRole('heading', { name: 'History', level: 1 })).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Previous investigations' })).toContainText('Completed');
+    await page.screenshot({ path: test.info().outputPath('history.png'), fullPage: true });
+    await page.getByRole('link', { name: /^Open/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/scouting/${RUN_ID}$`));
+    await expect(page.getByRole('table', { name: 'Ranked candidates with measured facts' })).toBeVisible();
+    expect(state.posts).toHaveLength(0);
+  });
+});
