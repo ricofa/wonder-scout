@@ -1,0 +1,31 @@
+{
+  "evalVersion": "methodology-eval-v1",
+  "metric": "recall_at_5_document_hit",
+  "definition": "A query is a hit when any of the top 5 passages has a documentId in expectedDocumentIds. Recall@5 is hits / queries. Labels were written before any retrieval run and must not be edited after results are seen.",
+  "queries": [
+    { "id": "q01", "query": "How is a percentile computed against peers in the same season?", "roleId": "advanced-playmaker", "season": "2025-26", "expectedDocumentIds": ["role-fit-methodology"] },
+    { "id": "q02", "query": "What minimum minutes and peer pool size does a score need?", "roleId": "inside-forward", "season": "2025-26", "expectedDocumentIds": ["evidence-confidence-rules", "role-fit-methodology"] },
+    { "id": "q03", "query": "key passes counted from the KeyPass qualifier", "roleId": "advanced-playmaker", "season": "2025-26", "expectedDocumentIds": ["advanced-playmaker", "metric-glossary", "schema-field-dictionary"] },
+    { "id": "q04", "query": "big chances created: chance quality judgement and what it measures", "roleId": "advanced-playmaker", "season": "2025-26", "expectedDocumentIds": ["advanced-playmaker", "metric-glossary"] },
+    { "id": "q05", "query": "through balls: attempted passes behind a defensive line", "roleId": "advanced-playmaker", "season": "2025-26", "expectedDocumentIds": ["advanced-playmaker", "metric-glossary"] },
+    { "id": "q06", "query": "shots goals big chances and dribble take-on attempts for wide attackers", "roleId": "inside-forward", "season": "2025-26", "expectedDocumentIds": ["inside-forward", "metric-glossary"] },
+    { "id": "q07", "query": "is dribble completion used in the inside forward score?", "roleId": "inside-forward", "season": "2025-26", "expectedDocumentIds": ["inside-forward", "metric-glossary"] },
+    { "id": "q08", "query": "what distance gain makes a pass count as progressive", "roleId": "progressive-midfielder", "season": "2025-26", "expectedDocumentIds": ["metric-glossary", "progressive-midfielder"] },
+    { "id": "q09", "query": "progressive_passes column has no published definition so it is blocked", "roleId": "progressive-midfielder", "season": "2025-26", "expectedDocumentIds": ["progressive-midfielder", "schema-field-dictionary"] },
+    { "id": "q10", "query": "tackles interceptions and ball recoveries for a defensive midfielder", "roleId": "ball-winning-midfielder", "season": "2025-26", "expectedDocumentIds": ["ball-winning-midfielder"] },
+    { "id": "q11", "query": "pressing context cannot be measured without pressure events", "roleId": "pressing-forward", "season": "2025-26", "expectedDocumentIds": ["pressing-forward", "schema-field-dictionary", "ball-winning-midfielder"] },
+    { "id": "q12", "query": "sweeper keeper distribution and claims are supported only as a screen", "roleId": "sweeper-keeper", "season": "2025-26", "expectedDocumentIds": ["sweeper-keeper"] },
+    { "id": "q13", "query": "aerials won for a centre-back and its unpublished outcome rule", "roleId": "defensive-centre-back", "season": "2025-26", "expectedDocumentIds": ["defensive-centre-back"] },
+    { "id": "q14", "query": "passes into the final third from a full back with an unpublished location rule", "roleId": "attacking-fullback", "season": "2025-26", "expectedDocumentIds": ["attacking-fullback"] },
+    { "id": "q15", "query": "2026-27 gameweeks played and pro-rated minutes for early season", "roleId": null, "season": "2026-27", "expectedDocumentIds": ["season-coverage-limitations"] },
+    { "id": "q16", "query": "assists disagree between OpenPlay and FPL on matched players", "roleId": "advanced-playmaker", "season": "2025-26", "expectedDocumentIds": ["evidence-confidence-rules", "schema-field-dictionary", "advanced-playmaker"] },
+    { "id": "q17", "query": "expected goals and expected points are excluded from scoring", "roleId": "inside-forward", "season": "2025-26", "expectedDocumentIds": ["metric-glossary", "schema-field-dictionary"] },
+    { "id": "q18", "query": "structure of a dossier: measured facts, interpretation, limitations, unsupported conclusions", "roleId": null, "season": "2025-26", "expectedDocumentIds": ["dossier-rubric"] },
+    { "id": "q19", "query": "missing values must not be imputed and a null is never zero", "roleId": null, "season": "2025-26", "expectedDocumentIds": ["evidence-confidence-rules", "schema-field-dictionary"] },
+    { "id": "q20", "query": "OpenPlay expanded minutes compared with FPL minutes", "roleId": null, "season": "2025-26", "expectedDocumentIds": ["metric-glossary", "schema-field-dictionary"] },
+    { "id": "q21", "query": "licence blocker: can the data be redistributed or used commercially", "roleId": null, "season": "2025-26", "expectedDocumentIds": ["season-coverage-limitations"] },
+    { "id": "q22", "query": "ball-winning midfielder peer pool same season same position minimum 20", "roleId": "ball-winning-midfielder", "season": "2025-26", "expectedDocumentIds": ["evidence-confidence-rules", "role-fit-methodology", "ball-winning-midfielder"] },
+    { "id": "q23", "query": "how many under-23 candidates are in the inside forward pool", "roleId": "inside-forward", "season": "2025-26", "expectedDocumentIds": ["season-coverage-limitations", "inside-forward"] },
+    { "id": "q24", "query": "duplicate events on season match event id and sub event id need a dedupe policy", "roleId": null, "season": "2025-26", "expectedDocumentIds": ["schema-field-dictionary"] }
+  ]
+}

@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import { QdrantVectorClient, type QdrantVectorStore } from '@anvia/qdrant';
 import { loadTransformersEmbeddingModel, type LoadedTransformersEmbeddingModel } from '@anvia/transformers';
 import { ingestChunks, type IngestReport } from './ingest.js';
 import type { KnowledgeChunk } from './chunking.js';
-import { KNOWLEDGE_BASE_VERSION, loadKnowledgeBase } from './knowledge-base.js';
+import { assertReviewedCorpus, KNOWLEDGE_BASE_VERSION, loadKnowledgeBase } from './knowledge-base.js';
 import {
   EMBEDDING,
   METHODOLOGY_COLLECTION,
@@ -69,29 +70,90 @@ export async function openMethodologyRuntime(options: MethodologyRuntimeOptions)
 export async function syncMethodologyCollection(
   runtime: MethodologyRuntime,
   chunks: readonly KnowledgeChunk[] = loadKnowledgeBase().chunks,
+  knowledgeBaseVersion: string = KNOWLEDGE_BASE_VERSION,
 ): Promise<MethodologySyncReport> {
+  // Refuses a stale build or a corpus that is not the reviewed one for this version, before any write.
+  assertReviewedCorpus(chunks, knowledgeBaseVersion);
   await runtime.store.ensure();
-  const report = await ingestChunks(chunks, runtime.embedder, runtime.store, EMBEDDING.dimensions);
-  const activePoints = await countActivePoints(runtime, KNOWLEDGE_BASE_VERSION);
-  if (activePoints !== chunks.length) {
+  await ensurePayloadIndexes(runtime);
+  // Refuses to overwrite a point that another knowledge-base version owns. Same-version points are overwritten (idempotent).
+  const collisions = foreignPointIds(await existingPointVersions(runtime, chunks), knowledgeBaseVersion);
+  if (collisions.length > 0) {
     throw new Error(
-      `methodology collection ${runtime.collection} holds ${activePoints} active points for ${KNOWLEDGE_BASE_VERSION}, expected ${chunks.length}`,
+      `${collisions.length} point(s) in ${runtime.collection} already hold these chunk ids under another knowledge-base version; refusing to write for ${knowledgeBaseVersion}`,
     );
   }
-  return { ...report, collection: runtime.collection, knowledgeBaseVersion: KNOWLEDGE_BASE_VERSION, activePoints };
+  const report = await ingestChunks(chunks, runtime.embedder, runtime.store, EMBEDDING.dimensions);
+  const activePoints = await countActivePoints(runtime, knowledgeBaseVersion);
+  if (activePoints !== chunks.length) {
+    throw new Error(
+      `methodology collection ${runtime.collection} holds ${activePoints} active points for ${knowledgeBaseVersion}, expected ${chunks.length}`,
+    );
+  }
+  return { ...report, collection: runtime.collection, knowledgeBaseVersion, activePoints };
 }
 
 /**
  * Startup gate. Production refuses to serve scouting runs unless the collection holds the full active knowledge base for
  * the current version. Without this, an empty or stale collection would make every run abstain for a non-obvious reason.
  */
-export async function assertMethodologyReady(runtime: MethodologyRuntime, expectedChunks: number): Promise<void> {
-  const active = await countActivePoints(runtime, KNOWLEDGE_BASE_VERSION);
+export async function assertMethodologyReady(
+  runtime: MethodologyRuntime,
+  expectedChunks: number,
+  knowledgeBaseVersion: string = KNOWLEDGE_BASE_VERSION,
+): Promise<void> {
+  // Count first: a missing or empty collection reports 0 active points, so the operator sees "run the ingestion"
+  // rather than a low-level read error. Index state is only meaningful once the collection holds the corpus.
+  const active = await countActivePoints(runtime, knowledgeBaseVersion);
   if (active !== expectedChunks) {
     throw new Error(
-      `methodology collection ${runtime.collection} is not ready: ${active} of ${expectedChunks} active points for ${KNOWLEDGE_BASE_VERSION}. Run the methodology ingestion first.`,
+      `methodology collection ${runtime.collection} is not ready: ${active} of ${expectedChunks} active points for ${knowledgeBaseVersion}. Run the methodology ingestion first.`,
     );
   }
+  const missing = await missingPayloadIndexes(runtime);
+  if (missing.length > 0) {
+    throw new Error(`methodology collection ${runtime.collection} lacks payload indexes: ${missing.join(', ')}`);
+  }
+}
+
+/**
+ * Qdrant point id for a logical chunk id: the adapter's mapping (sha256 hex, first 32 chars, UUID layout). Verified against
+ * the stored ids by the live integration test; the adapter does not export it.
+ */
+export function qdrantPointId(chunkId: string): string {
+  const hex = createHash('sha256').update(chunkId).digest('hex').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Points already stored under the ids these chunks would write. Missing collection means none. */
+export async function existingPointVersions(
+  runtime: MethodologyRuntime,
+  chunks: readonly KnowledgeChunk[],
+): Promise<PointVersion[]> {
+  const response = await fetch(`${runtime.qdrantUrl}/collections/${encodeURIComponent(runtime.collection)}/points`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'api-key': runtime.qdrantApiKey },
+    body: JSON.stringify({
+      ids: chunks.map((chunk) => qdrantPointId(chunk.chunkId)),
+      with_payload: ['knowledgeBaseVersion'],
+      with_vector: false,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`Qdrant point lookup failed with HTTP ${response.status}`);
+  const body = (await response.json()) as { result?: { id?: unknown; payload?: { knowledgeBaseVersion?: unknown } }[] };
+  return (body.result ?? []).map((point) => ({
+    id: String(point.id),
+    knowledgeBaseVersion: typeof point.payload?.knowledgeBaseVersion === 'string' ? point.payload.knowledgeBaseVersion : null,
+  }));
+}
+
+export type PointVersion = { id: string; knowledgeBaseVersion: string | null };
+
+/** Ids held by a different knowledge-base version. Same-version points are not collisions: re-ingest overwrites them. */
+export function foreignPointIds(existing: readonly PointVersion[], knowledgeBaseVersion: string): string[] {
+  return existing.filter((point) => point.knowledgeBaseVersion !== knowledgeBaseVersion).map((point) => point.id);
 }
 
 interface CountResponse {
@@ -121,4 +183,47 @@ export async function countActivePoints(runtime: MethodologyRuntime, knowledgeBa
   const count = body.result?.count;
   if (typeof count !== 'number') throw new Error('Qdrant count response had no numeric result');
   return count;
+}
+
+/**
+ * Payload fields the retriever filters on. Keyword indexes make the filters exact and keep backend search cheap.
+ * `source` is the primary source label (TDD §6.2). `sourceUrls` is stored for citations but never filtered, so it is not indexed.
+ */
+export const REQUIRED_PAYLOAD_INDEXES = [
+  'documentId',
+  'roleId',
+  'documentVersion',
+  'season',
+  'source',
+  'knowledgeBaseVersion',
+  'status',
+] as const;
+
+/** Creates any missing keyword payload index. Qdrant treats creating an existing index as a no-op, so this is idempotent. */
+export async function ensurePayloadIndexes(runtime: MethodologyRuntime): Promise<void> {
+  for (const field of REQUIRED_PAYLOAD_INDEXES) {
+    const response = await fetch(`${runtime.qdrantUrl}/collections/${encodeURIComponent(runtime.collection)}/index`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'api-key': runtime.qdrantApiKey },
+      body: JSON.stringify({ field_name: field, field_schema: 'keyword' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`Qdrant payload index ${field} failed with HTTP ${response.status}`);
+  }
+}
+
+interface CollectionResponse {
+  result?: { payload_schema?: Record<string, unknown> };
+}
+
+/** Required payload indexes that the collection does not report. Empty means the collection is query-ready. */
+export async function missingPayloadIndexes(runtime: MethodologyRuntime): Promise<string[]> {
+  const response = await fetch(`${runtime.qdrantUrl}/collections/${encodeURIComponent(runtime.collection)}`, {
+    headers: { 'api-key': runtime.qdrantApiKey },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`Qdrant collection read failed with HTTP ${response.status}`);
+  const body = (await response.json()) as CollectionResponse;
+  const indexed = body.result?.payload_schema ?? {};
+  return REQUIRED_PAYLOAD_INDEXES.filter((field) => !(field in indexed));
 }

@@ -1,4 +1,10 @@
-import { loadKnowledgeBase, openMethodologyRuntime, syncMethodologyCollection } from '@wonderscout/rag';
+import {
+  KNOWLEDGE_BASE_DIR,
+  KNOWLEDGE_BASE_VERSION,
+  loadKnowledgeBase,
+  openMethodologyRuntime,
+  syncMethodologyCollection,
+} from '@wonderscout/rag';
 import { loadConfig } from './config.js';
 
 /**
@@ -16,8 +22,10 @@ async function main(): Promise<void> {
     qdrantApiKey: config.qdrant.apiKey,
     collection: config.qdrant.collection,
   });
-  const chunks = loadKnowledgeBase().chunks;
-  const report = await syncMethodologyCollection(runtime, chunks);
+  // RAG_INGEST_KB_VERSION indexes a candidate version beside the active one (validation before activation).
+  const version = process.env['RAG_INGEST_KB_VERSION'] ?? KNOWLEDGE_BASE_VERSION;
+  const chunks = loadKnowledgeBase(KNOWLEDGE_BASE_DIR, version).chunks;
+  const report = await syncMethodologyCollection(runtime, chunks, version);
   console.log(
     JSON.stringify({
       event: 'methodology_ingested',

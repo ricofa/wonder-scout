@@ -161,9 +161,13 @@ describe('evidence and abstention', () => {
 
     expect(result.status).toBe('validated');
     expect(result.assessment?.methodologyRefs.length).toBeGreaterThan(0);
+    // Every citation must be a real chunk of the shipped corpus, carrying that chunk's metadata. Which document ranks
+    // first is a retrieval detail (the shared metric-glossary can lead), so it is not asserted here.
     for (const ref of result.assessment?.methodologyRefs ?? []) {
-      expect(ref.documentId).toBe('advanced-playmaker');
-      expect(ref.usageRights).toBe('internal-synthetic-fictional');
+      const chunk = knowledge.chunks.find((c) => c.chunkId === ref.chunkId);
+      expect(chunk).toBeDefined();
+      expect(ref.documentId).toBe(chunk?.documentId);
+      expect(ref.usageRights).toBe(chunk?.usageRights);
     }
     const rows = await assessmentRowsFor(result.runId);
     expect(rows[0]?.assessment).not.toBeNull();

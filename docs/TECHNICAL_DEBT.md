@@ -9,7 +9,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 ## TD-01 Qdrant test environment enforcement
 
 - **Priority:** P1
-- **Status:** Open
+- **Status:** Resolved (Prompt 22, 2026-12-03). Strict mode fails loudly; skips name the missing variables.
 - **Target milestone:** Prompt 19 (before any real-model browser verification)
 - **Context:** Qdrant-backed tests need `QDRANT_URL` and `QDRANT_API_KEY`. Without them the suite must fail loudly or skip with a visible reason, never pass silently.
 - **Acceptance criteria:**
@@ -17,6 +17,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
   - Required variables are exported from `.env` by name, without exporting the whole file.
   - The regression report shows zero unintended skips.
 - **Evidence (Prompt 18B, 2026-12-02):** Variables were loaded by name through the scratchpad helper, never printed. The sequential `pnpm test` exited 0 with no skip lines in its log. The "fails when absent" criterion is not yet tested, so the item stays open.
+- **Evidence (Prompt 22, 2026-12-03):** `packages/rag/test/td01.test.ts` runs a child vitest with `RAG_REQUIRE_QDRANT=1` and the Qdrant variables removed; it expects a failure naming TD-01 and `QDRANT_URL`, so the "fails when absent" criterion is now tested. `methodology-runtime.test.ts` reports each skip with its reason. The sequential workspace run had zero skip lines.
 
 ## TD-02 Browser-safe contracts
 
@@ -288,6 +289,36 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Consequences:** Inline confirmation is less prominent than a modal. Raw ids in breadcrumbs are visible to users.
 - **Acceptance criteria:** A shared confirm dialog in the UI kit, breadcrumbs that use player and run names from cached queries, and note search or sort only if requested.
 
+## TD-26 Methodology chunks are shorter than the TDD target
+
+- **Priority:** P3
+- **Status:** Accepted deviation (Prompt 22, 2026-12-03)
+- **Context:** TDD §6.2 targets 300–600 tokens per chunk. The 14-document corpus is chunked by section and yields 110 chunks: mean 57 tokens, max 117 (`all-MiniLM-L6-v2` tokenizer, `Xenova/all-MiniLM-L6-v2`). The tokenizer config sets `model_max_length` 512; the sentence-transformers reference is 256. Every chunk is under both, so nothing is truncated.
+- **Why kept:** Sections are short and single-topic, so each retrieved passage is directly citable. Recall@5 on the frozen 24-query eval is 1.000. Merging sections to reach 300 tokens would mix roles and weaken the role filter.
+- **Risk:** Short chunks can lose context a longer chunk would carry. Revisit if the frozen eval drops below 0.85 or a reviewed answer cites a passage out of context.
+
+## TD-27 Watchlist empty-state test flakes under full-suite load
+
+- **Priority:** P3
+- **Status:** Open
+- **Context:** `apps/web/src/features/watchlist/WatchlistPage.test.tsx` ("shows an empty state with a route to History when nothing is saved") failed once in a full `pnpm verify` run. The DOM showed the page heading but not the empty-state heading when the default 1 s `findByRole` timeout expired. The same file passed 3/3 in isolation, and the next full `pnpm verify` run passed (exit 0, 0 skip lines).
+- **Consequences:** A red `pnpm verify` can occur without a code change, which weakens the gate.
+- **Acceptance criteria:** Identify why the empty state renders late under load (async load path or test mock), fix it in code or in the test's wait, and show repeated full-suite passes.
+
+## TD-28 Three cited external sources do not fully support the corpus claims
+
+- **Priority:** P2
+- **Status:** Resolved 2026-12-03 in `kb-methodology-2026-12-03-b` (B1 licence blocker remains open)
+- **Context:** Read-only check of the 4 unique external URLs cited by 3 documents (Prompt 22 closure follow-up, 2026-12-03):
+  - `dataglossary.wyscout.com/progressive_pass`: accessible; thresholds 30 m / 15 m / 10 m match `metric-glossary.md`. Supported.
+  - `dataglossary.wyscout.com/pass_to_penalty_area`: accessible; definition matches. Supported.
+  - `github.com/nlbair/openplay`: accessible; README describes 2025/26 Premier League events and expanded minutes, matching `schema-field-dictionary.md`. Not confirmed: the `data-v0.1.0` release is not shown on the fetched page. LICENSE exists; its name is not visible.
+  - `github.com/vaastav/Fantasy-Premier-League`: accessible, but the README says weekly updates stopped after the 2024-25 season. The corpus claims this source provides 2025-26 and 2026-27 data (`schema-field-dictionary.md`, `season-coverage-limitations.md`). The source does not support that. The claim that the FPL code is the only cross-season key, and that the FPL id is never a player key, is not in the source.
+  - Licences of all three sources are unverified (blocker B1 remains open). Wyscout pages state no terms.
+- **Resolution (2026-12-03):** `season-coverage-limitations` and `schema-field-dictionary` bumped to 1.1.0 and re-pinned. The 2026-27 claim now states the FPL snapshot is partial (10 of 38 gameweeks at the 2026-11-25 reference date, last committed 2026-11-24) and is neither weekly nor discontinued, citing the upstream README. The `code` key is described as empirically validated, not guaranteed upstream: 482 of 672 2026-27 players matched to 2025-26, and 667 of 672 `id` values belong to a different player, so `id` is not a join key. Sources: upstream README and DATA_DICTIONARY.md, `spikes/data-feasibility/out/audit.json`, `docs/spikes/data-feasibility-report.md` §1–2.3. Still open, recorded in the documents: the date-of-birth check and the 10 name differences before history is attached to a `code` match.
+- **Consequences:** The 2026-27 season limits and the cross-season key rule rest on a claim the cited source contradicts or does not make. Retrieval may return it as sourced methodology.
+- **Acceptance criteria:** Owner decides per claim: correct the claim or find a source that supports it. Any corpus edit bumps the version and re-pins the fingerprint, with owner approval.
+
 ## Evidence log
 
 | Date | Item | Evidence |
@@ -354,6 +385,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Phase B: abstention behaviour | `assessment` null; no comparisons shown; reasons shown under "Stored, no claim made". No regeneration. Deterministic shortlist unchanged. |
 | 2026-12-03 | Phase B: paid calls | Three paid investigations in the window (TD-19): e1ac66b6 (reported), 39ab4a1d and 2d1c12fe (unreported). No submission or inference by this session. |
 | 2026-12-03 | 18D final closure: offline checks | Shared checks moved to `@wonderscout/shared`. Narrowed lexicon. Diagnostics name matched terms only. Measured comparisons added to run status and shown on abstention (TD-18). Legacy and current-rule findings flagged on stored assessments. No paid inference. Results: see the 18D final report. |
+| 2026-12-03 | Prompt 22: TD-01 | Resolved. `td01.test.ts` passes (absent variables fail with TD-01 text). Live rag suite 5/5 with `RAG_REQUIRE_QDRANT=1`; sequential workspace `pnpm test` shows zero skip lines. |
 | 2026-12-03 | Prompt 18 final verification: `pnpm verify` | Build, typecheck and sequential test exit 0. First run showed 8 skips in `packages/rag`: the shell had no `QDRANT_URL`/`QDRANT_API_KEY`, so the Qdrant-gated suite skipped silently (the TD-01 risk). Rerun with both loaded by name from `.env` (values not printed): rag 32/32, no skips. Total 661 passed, 0 skipped. |
 | 2026-12-03 | Prompt 18 final verification: browser (first attempt) | Not run. Default config reuses no server and port 5173 was held by the owner's Vite process; Playwright exited on the port conflict. Nothing was stopped. |
 | 2026-12-03 | Prompt 18 final verification: browser (matched origin) | Harness on 3100 with origin 5174 and Vite on 5174, temporary config outside the repo. First run 27/33: six Shortlist tests failed because the e2e `runStatus` helper returned the pre-18 shape, which the strict read contract rejects (page showed "could not load this investigation"). Fixed the helper in `apps/web/e2e/scouting.spec.ts` (test fixture only, no app code). Rerun 33/33 on `ScriptedModel`. |
@@ -377,3 +409,5 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 21: integrated journey | One browser journey on the no-cost harness (ScriptedModel, origin 5174): register, Discover run, Shortlist save and compare selection, Dossier with readable breadcrumb, Watchlist and reopen, History and reopen. Exactly one run and two scripted model calls; read-only navigation made none. `e2e/integration/discover-shortlist.spec.ts` "Integrated MVP journey" passed. |
 | 2026-12-03 | Prompt 21: verification | `pnpm verify` exit 0 with `.env` loaded by name, `TEST_DATABASE_URL` on `_test`. Web unit/component 131/131. Stubbed `scouting.spec.ts` and `smoke.spec.ts` 43/43 on matched origin after the breadcrumb change. |
 | 2026-12-03 | Prompt 21: MVP acceptance status | Met by existing evidence: Login, Discover, Shortlist, Dossier, Compare, Watchlist, History (browser and integrated journey); ownership and signed-out refusal; loading, empty, error and abstention states; dark and light contrast and phone-width overflow (smoke); WCAG AA on login, Discover and shortlist (axe); synthetic-data notice on Discover; legacy assessment labels (Prompt 18 evidence). Open: TD-22 to TD-25 (accepted MVP limitations); TD-20 (AI assessment quality not revalidated). |
+| 2026-12-03 | Source verification (read-only) | 4 unique external URLs checked by fetch, no corpus change. Wyscout definitions supported. OpenPlay accessible, release tag not shown, licence name not visible. FPL repo states no updates after 2024-25, contradicting the 2026-27 claim (TD-28). Watchlist empty-state test flake recorded (TD-27). Prior `pnpm verify` runs reused as evidence; none re-run. |
+| 2026-12-03 | KB versioned chunk ids and TD-28 | Chunk ids include the KB version for new versions; legacy `-a` and `-12-01-a` ids unchanged. Collision guard refuses points owned by another version. `-b` ingested (110 points). Historical points: 125 of 125 unchanged (ids and payload hashes). Live eval Recall@5 = 1.000 over 24 queries. Live Qdrant tests 7/7. Integrity 0 problems. Citations 20 checked, 0 problems. `pnpm verify` exit 0 on rerun; first run had one TD-27 watchlist failure, passing in isolation. TD-28 resolved.

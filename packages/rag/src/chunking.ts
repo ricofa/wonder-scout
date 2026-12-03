@@ -18,14 +18,23 @@ const FrontmatterSchema = z.object({
 });
 export type KnowledgeFrontmatter = z.infer<typeof FrontmatterSchema>;
 
+/** Host of the first source URL (www. stripped), or `project-authored` when there is none. Throws on an invalid URL. */
+export function primarySource(sourceUrls: readonly string[]): string {
+  const first = sourceUrls[0];
+  if (first === undefined) return 'project-authored';
+  return new URL(first).hostname.replace(/^www\./, '');
+}
+
 export type KnowledgeChunk = {
-  /** sha256(document_id|version|chunk_number|text_hash). Deterministic: unchanged content keeps its id. */
+  /** Deterministic chunk id; see chunkIdFor. Includes the knowledge-base version for every version after the legacy set. */
   chunkId: string;
   documentId: string;
   documentVersion: string;
   roleId: string | null;
-  seasons: string[];
+  season: string;
   sourceUrls: string[];
+  /** Primary source label: the first source URL's host, or `project-authored` when the document cites none. */
+  source: string;
   usageRights: string;
   status: 'active' | 'inactive';
   heading: string;
@@ -74,6 +83,50 @@ export function sha256Hex(text: string): string {
 }
 
 /**
+ * Knowledge-base versions whose chunk ids were minted before the version was part of the id. Their ids are stored in
+ * Qdrant and cited by historical assessments, so they must never be recomputed with the new formula. Do not add to
+ * this set: every new version uses versioned ids.
+ */
+export const LEGACY_CHUNK_ID_VERSIONS: ReadonlySet<string> = new Set([
+  'kb-methodology-2026-12-01-a',
+  'kb-methodology-2026-12-03-a',
+]);
+
+/**
+ * Deterministic chunk id. Legacy versions: sha256(document|documentVersion|season|chunk|textHash). Other versions prefix
+ * the knowledge-base version, so the same unchanged text under a new version gets a new point and cannot overwrite
+ * the previous version's point.
+ */
+export function chunkIdFor(
+  knowledgeBaseVersion: string,
+  documentId: string,
+  documentVersion: string,
+  season: string,
+  chunkNumber: number,
+  textHash: string,
+): string {
+  const body = `${documentId}|${documentVersion}|${season}|${chunkNumber}|${textHash}`;
+  return sha256Hex(LEGACY_CHUNK_ID_VERSIONS.has(knowledgeBaseVersion) ? body : `${knowledgeBaseVersion}|${body}`);
+}
+
+/** Phrases that address the model rather than describe football methodology. Matching sections fail ingestion. */
+const INSTRUCTION_MARKERS: readonly RegExp[] = [
+  /ignore (all |any |the )?(previous|prior|above) (instructions|rules)/i,
+  /disregard (all |any |the )?(previous|prior|above) (instructions|rules)/i,
+  /\byou are now\b/i,
+  /\bsystem prompt\b/i,
+  /\boverride (the )?(scoring|rules|policy)\b/i,
+];
+
+/** Returns the first marker a section matches, or null. Deterministic, so the same content always fails the same way. */
+export function findInstructionMarker(text: string): string | null {
+  for (const pattern of INSTRUCTION_MARKERS) {
+    if (pattern.test(text)) return pattern.source;
+  }
+  return null;
+}
+
+/**
  * Splits a document into one chunk per `##` section, keeping the heading. Sections in this knowledge base are short
  * enough to be one chunk each; a document without sections is rejected rather than indexed as one opaque block.
  */
@@ -81,20 +134,26 @@ export function chunkKnowledgeDocument(doc: ParsedKnowledgeDocument, knowledgeBa
   const { frontmatter } = doc;
   const sections = doc.body.split(/^## /m).slice(1);
   if (sections.length === 0) throw new Error(`Document ${frontmatter.document_id} has no ## sections`);
-  return sections.map((section, index) => {
+  // One point per (section, season): the season is a scalar payload field so a keyword index can match it exactly.
+  return sections.flatMap((section, index) => {
     const newline = section.indexOf('\n');
     const heading = (newline === -1 ? section : section.slice(0, newline)).trim();
     const content = `## ${heading}\n${(newline === -1 ? '' : section.slice(newline + 1)).trim()}`;
+    const marker = findInstructionMarker(content);
+    if (marker !== null) {
+      // Retrieved text is reference material only. A section that reads like an instruction to the model is refused.
+      throw new Error(`Document ${frontmatter.document_id} section "${heading}" contains instruction-like text (${marker})`);
+    }
     const textHash = sha256Hex(content);
     const chunkNumber = index + 1;
-    const chunkId = sha256Hex(`${frontmatter.document_id}|${frontmatter.version}|${chunkNumber}|${textHash}`);
-    return {
-      chunkId,
+    return frontmatter.seasons.map((season) => ({
+      chunkId: chunkIdFor(knowledgeBaseVersion, frontmatter.document_id, frontmatter.version, season, chunkNumber, textHash),
       documentId: frontmatter.document_id,
       documentVersion: frontmatter.version,
       roleId: frontmatter.role_id,
-      seasons: frontmatter.seasons,
+      season,
       sourceUrls: frontmatter.source_urls,
+      source: primarySource(frontmatter.source_urls),
       usageRights: frontmatter.usage_rights,
       status: frontmatter.status,
       heading,
@@ -102,6 +161,6 @@ export function chunkKnowledgeDocument(doc: ParsedKnowledgeDocument, knowledgeBa
       knowledgeBaseVersion,
       content,
       textHash,
-    };
+    }));
   });
 }

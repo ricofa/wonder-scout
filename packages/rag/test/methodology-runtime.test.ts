@@ -37,7 +37,21 @@ async function dropCollection(url: string, apiKey: string): Promise<void> {
   if (!res.ok && res.status !== 404) throw new Error(`dropping ${COLLECTION} failed with HTTP ${res.status}`);
 }
 
-describe.skipIf(QDRANT_URL === undefined || QDRANT_API_KEY === undefined)('methodology Qdrant runtime', () => {
+// TD-01: a missing Qdrant configuration must never pass silently. With RAG_REQUIRE_QDRANT=1 the file fails to load;
+// otherwise the skip is printed with the names of the variables that are missing (never their values).
+const qdrantMissing = QDRANT_URL === undefined || QDRANT_API_KEY === undefined;
+const missingNames = [
+  QDRANT_URL === undefined ? 'QDRANT_URL' : null,
+  QDRANT_API_KEY === undefined ? 'QDRANT_API_KEY' : null,
+].filter((name): name is string => name !== null);
+if (qdrantMissing && process.env['RAG_REQUIRE_QDRANT'] === '1') {
+  throw new Error(`TD-01: RAG_REQUIRE_QDRANT=1 but ${missingNames.join(', ')} not set`);
+}
+if (qdrantMissing) {
+  console.warn(`SKIP methodology Qdrant runtime: ${missingNames.join(', ')} not set`);
+}
+
+describe.skipIf(qdrantMissing)('methodology Qdrant runtime', () => {
   let runtime: MethodologyRuntime;
 
   beforeAll(async () => {

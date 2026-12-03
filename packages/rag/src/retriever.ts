@@ -11,6 +11,8 @@ export type RagQuery = {
   season: string;
   knowledgeBaseVersion: string;
   topK: number;
+  /** Passages scoring below this are dropped, so an unrelated query returns nothing instead of the nearest chunks. */
+  minScore?: number;
 };
 
 export type RagPassage = {
@@ -44,8 +46,11 @@ export type ChunkMetadata = {
   documentId: string;
   documentVersion: string;
   roleId: string;
-  seasons: string;
+  /** One season per point (the chunk is duplicated per season), so the keyword index matches exactly. */
+  season: string;
   sourceUrls: string;
+  /** Primary source label (host or `project-authored`). Keyword-indexed; TDD §6.2 `source` key. */
+  source: string;
   usageRights: string;
   status: string;
   heading: string;
@@ -59,8 +64,9 @@ export function chunkMetadata(chunk: KnowledgeChunk): ChunkMetadata {
     documentId: chunk.documentId,
     documentVersion: chunk.documentVersion,
     roleId: chunk.roleId ?? '',
-    seasons: chunk.seasons.join(','),
+    season: chunk.season,
     sourceUrls: chunk.sourceUrls.join(','),
+    source: chunk.source,
     usageRights: chunk.usageRights,
     status: chunk.status,
     heading: chunk.heading,
@@ -76,15 +82,17 @@ export function chunkMetadata(chunk: KnowledgeChunk): ChunkMetadata {
 export function passageAllowed(meta: ChunkMetadata, query: RagQuery): boolean {
   if (meta.status !== 'active') return false;
   if (meta.knowledgeBaseVersion !== query.knowledgeBaseVersion) return false;
-  if (!meta.seasons.split(',').includes(query.season)) return false;
+  if (meta.season !== query.season) return false;
   const shared = meta.roleId === '';
   if (shared) return true;
   return query.roleId !== undefined && meta.roleId === query.roleId;
 }
 
 /** Orders by score (descending), then chunk id, so equal scores always come back in the same order. */
-export function rankPassages(passages: readonly RagPassage[], topK: number): RagPassage[] {
-  return [...passages]
+export function rankPassages(passages: readonly RagPassage[], topK: number, minScore = 0): RagPassage[] {
+  return passages
+    .filter((p) => p.score >= minScore)
+    .slice()
     .sort((a, b) => b.score - a.score || (a.chunkId < b.chunkId ? -1 : a.chunkId > b.chunkId ? 1 : 0))
     .slice(0, topK);
 }
