@@ -2,7 +2,7 @@ import { QdrantVectorClient, type QdrantVectorStore } from '@anvia/qdrant';
 import { loadTransformersEmbeddingModel, type LoadedTransformersEmbeddingModel } from '@anvia/transformers';
 import { ingestChunks, type IngestReport } from './ingest.js';
 import type { KnowledgeChunk } from './chunking.js';
-import { KNOWLEDGE_BASE_VERSION, loadKnowledgeBase } from './knowledge-base.js';
+import { assertReviewedCorpus, KNOWLEDGE_BASE_VERSION, loadKnowledgeBase } from './knowledge-base.js';
 import {
   EMBEDDING,
   METHODOLOGY_COLLECTION,
@@ -69,28 +69,42 @@ export async function openMethodologyRuntime(options: MethodologyRuntimeOptions)
 export async function syncMethodologyCollection(
   runtime: MethodologyRuntime,
   chunks: readonly KnowledgeChunk[] = loadKnowledgeBase().chunks,
+  knowledgeBaseVersion: string = KNOWLEDGE_BASE_VERSION,
 ): Promise<MethodologySyncReport> {
+  // Refuses a stale build or a corpus that is not the reviewed one for this version, before any write.
+  assertReviewedCorpus(chunks, knowledgeBaseVersion);
   await runtime.store.ensure();
+  await ensurePayloadIndexes(runtime);
   const report = await ingestChunks(chunks, runtime.embedder, runtime.store, EMBEDDING.dimensions);
-  const activePoints = await countActivePoints(runtime, KNOWLEDGE_BASE_VERSION);
+  const activePoints = await countActivePoints(runtime, knowledgeBaseVersion);
   if (activePoints !== chunks.length) {
     throw new Error(
-      `methodology collection ${runtime.collection} holds ${activePoints} active points for ${KNOWLEDGE_BASE_VERSION}, expected ${chunks.length}`,
+      `methodology collection ${runtime.collection} holds ${activePoints} active points for ${knowledgeBaseVersion}, expected ${chunks.length}`,
     );
   }
-  return { ...report, collection: runtime.collection, knowledgeBaseVersion: KNOWLEDGE_BASE_VERSION, activePoints };
+  return { ...report, collection: runtime.collection, knowledgeBaseVersion, activePoints };
 }
 
 /**
  * Startup gate. Production refuses to serve scouting runs unless the collection holds the full active knowledge base for
  * the current version. Without this, an empty or stale collection would make every run abstain for a non-obvious reason.
  */
-export async function assertMethodologyReady(runtime: MethodologyRuntime, expectedChunks: number): Promise<void> {
-  const active = await countActivePoints(runtime, KNOWLEDGE_BASE_VERSION);
+export async function assertMethodologyReady(
+  runtime: MethodologyRuntime,
+  expectedChunks: number,
+  knowledgeBaseVersion: string = KNOWLEDGE_BASE_VERSION,
+): Promise<void> {
+  // Count first: a missing or empty collection reports 0 active points, so the operator sees "run the ingestion"
+  // rather than a low-level read error. Index state is only meaningful once the collection holds the corpus.
+  const active = await countActivePoints(runtime, knowledgeBaseVersion);
   if (active !== expectedChunks) {
     throw new Error(
-      `methodology collection ${runtime.collection} is not ready: ${active} of ${expectedChunks} active points for ${KNOWLEDGE_BASE_VERSION}. Run the methodology ingestion first.`,
+      `methodology collection ${runtime.collection} is not ready: ${active} of ${expectedChunks} active points for ${knowledgeBaseVersion}. Run the methodology ingestion first.`,
     );
+  }
+  const missing = await missingPayloadIndexes(runtime);
+  if (missing.length > 0) {
+    throw new Error(`methodology collection ${runtime.collection} lacks payload indexes: ${missing.join(', ')}`);
   }
 }
 
@@ -121,4 +135,47 @@ export async function countActivePoints(runtime: MethodologyRuntime, knowledgeBa
   const count = body.result?.count;
   if (typeof count !== 'number') throw new Error('Qdrant count response had no numeric result');
   return count;
+}
+
+/**
+ * Payload fields the retriever filters on. Keyword indexes make the filters exact and keep backend search cheap.
+ * `source` is the primary source label (TDD §6.2). `sourceUrls` is stored for citations but never filtered, so it is not indexed.
+ */
+export const REQUIRED_PAYLOAD_INDEXES = [
+  'documentId',
+  'roleId',
+  'documentVersion',
+  'season',
+  'source',
+  'knowledgeBaseVersion',
+  'status',
+] as const;
+
+/** Creates any missing keyword payload index. Qdrant treats creating an existing index as a no-op, so this is idempotent. */
+export async function ensurePayloadIndexes(runtime: MethodologyRuntime): Promise<void> {
+  for (const field of REQUIRED_PAYLOAD_INDEXES) {
+    const response = await fetch(`${runtime.qdrantUrl}/collections/${encodeURIComponent(runtime.collection)}/index`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'api-key': runtime.qdrantApiKey },
+      body: JSON.stringify({ field_name: field, field_schema: 'keyword' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`Qdrant payload index ${field} failed with HTTP ${response.status}`);
+  }
+}
+
+interface CollectionResponse {
+  result?: { payload_schema?: Record<string, unknown> };
+}
+
+/** Required payload indexes that the collection does not report. Empty means the collection is query-ready. */
+export async function missingPayloadIndexes(runtime: MethodologyRuntime): Promise<string[]> {
+  const response = await fetch(`${runtime.qdrantUrl}/collections/${encodeURIComponent(runtime.collection)}`, {
+    headers: { 'api-key': runtime.qdrantApiKey },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`Qdrant collection read failed with HTTP ${response.status}`);
+  const body = (await response.json()) as CollectionResponse;
+  const indexed = body.result?.payload_schema ?? {};
+  return REQUIRED_PAYLOAD_INDEXES.filter((field) => !(field in indexed));
 }

@@ -1,5 +1,5 @@
 import type { KnowledgeChunk } from './chunking.js';
-import { passageAllowed, rankPassages, type MethodologyRetriever, type RagPassage, type RagQuery } from './retriever.js';
+import { chunkMetadata, passageAllowed, rankPassages, type MethodologyRetriever, type RagPassage, type RagQuery } from './retriever.js';
 
 /** Lowercase word tokens; underscores are kept so metric keys such as `key_passes` match exactly. */
 export function tokenize(text: string): Set<string> {
@@ -23,19 +23,7 @@ export class LexicalMethodologyRetriever implements MethodologyRetriever {
     if (queryTokens.size === 0) return [];
     const scored: RagPassage[] = [];
     for (const chunk of this.chunks) {
-      const meta = {
-        documentId: chunk.documentId,
-        documentVersion: chunk.documentVersion,
-        roleId: chunk.roleId ?? '',
-        seasons: chunk.seasons.join(','),
-        sourceUrls: chunk.sourceUrls.join(','),
-        usageRights: chunk.usageRights,
-        status: chunk.status,
-        heading: chunk.heading,
-        chunkNumber: chunk.chunkNumber,
-        knowledgeBaseVersion: chunk.knowledgeBaseVersion,
-      };
-      if (!passageAllowed(meta, query)) continue;
+      if (!passageAllowed(chunkMetadata(chunk), query)) continue;
       const chunkTokens = tokenize(`${chunk.heading} ${chunk.content}`);
       let hits = 0;
       for (const token of queryTokens) if (chunkTokens.has(token)) hits += 1;
@@ -53,6 +41,6 @@ export class LexicalMethodologyRetriever implements MethodologyRetriever {
         usageRights: chunk.usageRights,
       });
     }
-    return rankPassages(scored, query.topK);
+    return rankPassages(scored, query.topK, query.minScore ?? 0);
   }
 }

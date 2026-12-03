@@ -9,7 +9,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 ## TD-01 Qdrant test environment enforcement
 
 - **Priority:** P1
-- **Status:** Open
+- **Status:** Resolved (Prompt 22, 2026-12-03). Strict mode fails loudly; skips name the missing variables.
 - **Target milestone:** Prompt 19 (before any real-model browser verification)
 - **Context:** Qdrant-backed tests need `QDRANT_URL` and `QDRANT_API_KEY`. Without them the suite must fail loudly or skip with a visible reason, never pass silently.
 - **Acceptance criteria:**
@@ -17,6 +17,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
   - Required variables are exported from `.env` by name, without exporting the whole file.
   - The regression report shows zero unintended skips.
 - **Evidence (Prompt 18B, 2026-12-02):** Variables were loaded by name through the scratchpad helper, never printed. The sequential `pnpm test` exited 0 with no skip lines in its log. The "fails when absent" criterion is not yet tested, so the item stays open.
+- **Evidence (Prompt 22, 2026-12-03):** `packages/rag/test/td01.test.ts` runs a child vitest with `RAG_REQUIRE_QDRANT=1` and the Qdrant variables removed; it expects a failure naming TD-01 and `QDRANT_URL`, so the "fails when absent" criterion is now tested. `methodology-runtime.test.ts` reports each skip with its reason. The sequential workspace run had zero skip lines.
 
 ## TD-02 Browser-safe contracts
 
@@ -288,6 +289,14 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Consequences:** Inline confirmation is less prominent than a modal. Raw ids in breadcrumbs are visible to users.
 - **Acceptance criteria:** A shared confirm dialog in the UI kit, breadcrumbs that use player and run names from cached queries, and note search or sort only if requested.
 
+## TD-26 Methodology chunks are shorter than the TDD target
+
+- **Priority:** P3
+- **Status:** Accepted deviation (Prompt 22, 2026-12-03)
+- **Context:** TDD §6.2 targets 300–600 tokens per chunk. The 14-document corpus is chunked by section and yields 110 chunks: mean 57 tokens, max 117 (`all-MiniLM-L6-v2` tokenizer, `Xenova/all-MiniLM-L6-v2`). The tokenizer config sets `model_max_length` 512; the sentence-transformers reference is 256. Every chunk is under both, so nothing is truncated.
+- **Why kept:** Sections are short and single-topic, so each retrieved passage is directly citable. Recall@5 on the frozen 24-query eval is 1.000. Merging sections to reach 300 tokens would mix roles and weaken the role filter.
+- **Risk:** Short chunks can lose context a longer chunk would carry. Revisit if the frozen eval drops below 0.85 or a reviewed answer cites a passage out of context.
+
 ## Evidence log
 
 | Date | Item | Evidence |
@@ -354,6 +363,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Phase B: abstention behaviour | `assessment` null; no comparisons shown; reasons shown under "Stored, no claim made". No regeneration. Deterministic shortlist unchanged. |
 | 2026-12-03 | Phase B: paid calls | Three paid investigations in the window (TD-19): e1ac66b6 (reported), 39ab4a1d and 2d1c12fe (unreported). No submission or inference by this session. |
 | 2026-12-03 | 18D final closure: offline checks | Shared checks moved to `@wonderscout/shared`. Narrowed lexicon. Diagnostics name matched terms only. Measured comparisons added to run status and shown on abstention (TD-18). Legacy and current-rule findings flagged on stored assessments. No paid inference. Results: see the 18D final report. |
+| 2026-12-03 | Prompt 22: TD-01 | Resolved. `td01.test.ts` passes (absent variables fail with TD-01 text). Live rag suite 5/5 with `RAG_REQUIRE_QDRANT=1`; sequential workspace `pnpm test` shows zero skip lines. |
 | 2026-12-03 | Prompt 18 final verification: `pnpm verify` | Build, typecheck and sequential test exit 0. First run showed 8 skips in `packages/rag`: the shell had no `QDRANT_URL`/`QDRANT_API_KEY`, so the Qdrant-gated suite skipped silently (the TD-01 risk). Rerun with both loaded by name from `.env` (values not printed): rag 32/32, no skips. Total 661 passed, 0 skipped. |
 | 2026-12-03 | Prompt 18 final verification: browser (first attempt) | Not run. Default config reuses no server and port 5173 was held by the owner's Vite process; Playwright exited on the port conflict. Nothing was stopped. |
 | 2026-12-03 | Prompt 18 final verification: browser (matched origin) | Harness on 3100 with origin 5174 and Vite on 5174, temporary config outside the repo. First run 27/33: six Shortlist tests failed because the e2e `runStatus` helper returned the pre-18 shape, which the strict read contract rejects (page showed "could not load this investigation"). Fixed the helper in `apps/web/e2e/scouting.spec.ts` (test fixture only, no app code). Rerun 33/33 on `ScriptedModel`. |

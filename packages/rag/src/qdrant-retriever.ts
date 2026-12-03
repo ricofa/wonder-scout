@@ -22,6 +22,12 @@ export type MethodologyStore = QdrantVectorStore<string, ChunkMetadata>;
 const OVERFETCH = 4;
 
 /**
+ * Default cosine floor. Unrelated probe queries scored 0.07 to 0.14 against the corpus; answerable queries scored
+ * 0.19 and above. Chosen from a small probe set, so it is re-checked by the frozen eval rather than assumed.
+ */
+export const MIN_SCORE = 0.15;
+
+/**
  * Qdrant-backed retriever. The backend filter narrows the search; `passageAllowed` re-checks every hit, so a filter
  * mistake can only reduce results, never widen them. Any backend or embedder failure is raised as
  * RagUnavailableError, which the workflow turns into a fail-closed outcome.
@@ -60,6 +66,7 @@ export class QdrantMethodologyRetriever implements MethodologyRetriever {
             filters: [
               { type: 'eq', key: 'status', value: 'active' },
               { type: 'eq', key: 'knowledgeBaseVersion', value: query.knowledgeBaseVersion },
+              { type: 'eq', key: 'season', value: query.season },
               branch,
             ],
           },
@@ -84,6 +91,6 @@ export class QdrantMethodologyRetriever implements MethodologyRetriever {
     } catch {
       throw new RagUnavailableError('the methodology store could not be searched');
     }
-    return rankPassages([...hits.values()], query.topK);
+    return rankPassages([...hits.values()], query.topK, query.minScore ?? MIN_SCORE);
   }
 }

@@ -1,5 +1,14 @@
-export { chunkKnowledgeDocument, parseKnowledgeDocument, sha256Hex, type KnowledgeChunk, type KnowledgeFrontmatter, type ParsedKnowledgeDocument } from './chunking.js';
-export { KNOWLEDGE_BASE_DIR, KNOWLEDGE_BASE_VERSION, loadKnowledgeBase, type LoadedKnowledgeBase } from './knowledge-base.js';
+export { chunkKnowledgeDocument, parseKnowledgeDocument, primarySource, sha256Hex, type KnowledgeChunk, type KnowledgeFrontmatter, type ParsedKnowledgeDocument } from './chunking.js';
+export {
+  KNOWLEDGE_BASE_DIR,
+  KNOWLEDGE_BASE_FINGERPRINTS,
+  KNOWLEDGE_BASE_VERSION,
+  PREVIOUS_KNOWLEDGE_BASE_VERSION,
+  assertReviewedCorpus,
+  corpusFingerprint,
+  loadKnowledgeBase,
+  type LoadedKnowledgeBase,
+} from './knowledge-base.js';
 export {
   RagUnavailableError,
   chunkMetadata,

@@ -1,22 +1,37 @@
 ---
 document_id: advanced-playmaker
-title: Advanced playmaker (fictional methodology)
+title: Advanced playmaker role
 version: 1.0.0
 role_id: advanced-playmaker
 seasons: [2025-26]
 source_urls: []
-reviewed_at: 2026-12-01
-usage_rights: internal-synthetic-fictional
+reviewed_at: 2026-12-03
+usage_rights: project-authored
 status: active
 ---
 
-# Advanced playmaker (fictional methodology)
+# Advanced playmaker role
 
-## Role profile
-An advanced playmaker works between the opposition midfield and defence, in the attacking half. The role is judged by how often the player creates clear chances for teammates, through passes that break a defensive line and passes that release a teammate into a dangerous area.
+## Status
 
-## Indicators to review
-Review key passes, big chances created, assists and through balls. Read the chance-creation measures together: a player can create many chances without converting them into assists, and a high assist count from very few chances can reflect finishing by teammates rather than repeatable creation.
+The advanced playmaker is a supported, provisional role for 2025-26 only. Its engine weights are registered and may be scored. Scores are provisional until methodology review.
 
-## Interpretation and limitations
-Chance-creation counts depend heavily on the team's attacking style and on the number of minutes played. Compare a candidate only with players in the same role and season, and check the minutes available before drawing conclusions. Treat this methodology as provisional until it has been reviewed by the scouting team.
+## Positions and peers
+
+Allowed modal positions are AMC, AMR and AML. Peers are same-season players with the same modal position, the same source and the same metric. A score needs at least 900 minutes and a peer pool of at least 20.
+
+## Metrics and weights
+
+key_passes (0.30, higher is better). big_chances_created (0.25, higher). assists (0.20, higher). through_balls (0.25, higher). Each count is normalised per 90 minutes using OpenPlay minutes. The weights sum to 1.0.
+
+## What the role measures
+
+The role measures chance creation: passes leading to shots, chances judged high-quality, goal assists and attempted passes behind a defensive line. It does not measure defensive work, pressing, or passing accuracy.
+
+## Interpretation
+
+A high score means the player ranks well on these four creation counts against same-season peers. Read it with the minutes played. Do not read it as an overall quality rating or a measure of goal threat.
+
+## Limits
+
+Assists conflict with FPL assists on 29.8% of matched players, so the OpenPlay figure is never mixed with FPL. Key passes and big chances use provider rules that are not fully published. Report both limits next to any score.
