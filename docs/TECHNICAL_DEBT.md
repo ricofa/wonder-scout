@@ -378,18 +378,17 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 ## TD-36 Real-data catalog path is not wired
 
 - **Priority:** P1 for real-data scoring
-- **Status:** Open (Prompt 23H-G, 2026-12-04)
+- **Status:** Resolved for real-data discovery (Prompt 23I-E, 2026-12-04). The catalog lists the newest active provider snapshot with a recorded `discovery` capability, `POST /api/scouting/discovery` runs it with `provider-data` provenance, and the position-first UI shows that label. Real-data tactical scoring stays intentionally gated: `real_data_blocked` without `tactical-scoring:<role>` approval and `scoring_not_enabled_for_real_data` even when approved. Gate B sign-off is still pending. Covered by `packages/scouting-service/test/real-discovery.test.ts`.
 - **Context:** `realDataGate` enforces the real-data role status, but the catalog lists only synthetic active snapshots. No code path scores or lists a real snapshot yet, so the gate has no live caller.
-- **Consequences:** Real snapshots cannot be surfaced until this path is built. The gate is tested directly, not end to end.
+- **Consequences:** Real snapshots cannot be surfaced or scored until the catalog and engine provenance are widened. The gate is tested directly, not end to end.
 - **Acceptance criteria:** Add a real-provenance catalog and coverage path that calls `realDataGate` for every role, with an end-to-end test against fictional real-shaped data.
 
 ## TD-37 Discovery minutes are not configurable
 
 - **Priority:** P2
-- **Status:** Open (Prompt 23H-G, 2026-12-04)
-- **Context:** Owner direction makes discovery minutes configurable. The brief has no minimum-minutes filter for discovery, and the 900-minute floor applies only to tactical role scoring. The default discovery minimum is not set.
-- **Consequences:** Position-first discovery cannot yet filter by playing time as the owner intends.
-- **Acceptance criteria:** Owner sets the default. Add a brief-level minimum-minutes field, default it to the owner's value, and test that discovery never requires a scored role.
+- **Status:** Resolved (Prompt 23I-D, 2026-12-04). Presets 450, 900 and 1350 plus a custom value (0–10,000), default 900. Discovery runs without a scored role (`discoverCandidates`, `runDiscovery`).
+- **Context:** Owner direction made discovery minutes configurable. Before this change the brief had no minimum-minutes filter for discovery, and the 900-minute floor applied only to tactical role scoring.
+- **Evidence:** `packages/shared/src/discovery.ts`, `packages/scouting-engine/test/discovery.test.ts` (5), `packages/scouting-service/test/discovery.test.ts` (10 including the guard cases).
 
 ## TD-38 Official-profile DOB verification incomplete
 
@@ -496,3 +495,5 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 23: preservation | Hashes of 13 development core tables unchanged (4 snapshots, 12 runs, 10 assessments); four Qdrant collections retain their counts/configuration, main collection 235 points. Re-counted 2026-12-04: dev 4/12/10, four collections present. |
 | 2026-12-04 | Prompt 23: independent review | Reviewed the uncommitted diff against the approved baseline (main `216cb74`). Re-ran the new ingestion, boundary and DuckDB spike tests: 21/21, 1/1 and 7/7 pass. Recomputed the three import manifests against local bytes (match). Dev counts unchanged (4 snapshots / 12 runs / 10 assessments). Opened TD-31 and TD-32 as non-blocking. Gate B and C remain blocked. Commit and PR requested by the owner for this review; no merge. |
 | 2026-12-04 | Prompt 23H-G: closure | Real-data role gate (AP not validated; IF validated), nine-position family mapping with tests, DMF count reconciled to 57 (DMC 46 + DML 6 + DMR 5), PRD/TDD amendments, TD-36 to TD-38 recorded. db 99/99, engine 114/114, scouting-service 64/64 against wonderscout_test. |
+| 2026-12-04 | Prompt 23I-D: discovery and activation evidence | Nine-position discovery (shared contract, engine `discoverCandidates`, service `runDiscovery`) with minutes presets 450/900/1350 and custom, default 900; optional tactical scoring unchanged; `data_snapshots.activation_evidence` (migration 0009) recorded by `activateSnapshot`; real-source capability guard fails closed. Tests: db 100/100, shared 20/20, engine 119/119, service 74/74; each package typechecks. TD-37 resolved; TD-36 partially addressed.
+| 2026-12-04 | Prompt 23I-E: complete and activate (catalog, API, UI) | Discovery catalog section, `POST /api/scouting/discovery`, position-first panel; real-shaped end-to-end test (activation with `discovery` only; discovery yields `provider-data`; scoring refused with `real_data_blocked`; catalog gates AP and IF). Tests: db 100/100, shared 20/20, engine 119/119, scouting-service 78/78, api discovery route 3/3 (full api 107/107 before this route test was added), web 150/150; each package typechecks. TD-36 resolved for discovery; scoring gated. No real snapshot activated; no Gate B approval recorded. |

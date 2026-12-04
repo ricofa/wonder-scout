@@ -171,3 +171,19 @@ _AI Product Engineering with TypeScript · Anvia · WonderScout AI_
 - **Role scoring for real data.** A role scores real provider data only when its counting rules are validated (`realDataScoring: validated`). Inside Forward is validated, with `dribbles` meaning all take-on attempts, successful or not. Advanced Playmaker is not validated (2 of 4 rules) and stays unavailable for real data. Synthetic data keeps every role.
 - **Eligibility is unchanged.** Verified DOB is required for age-filtered candidates only; age-independent reference peers keep their existing rules. Minimum 20 comparable peers, the weights and the percentile method are unchanged. No real snapshot has been activated.
 - **Blockers.** Official-profile DOB verification is not complete (0 verified); identity review (B3) is pending. See TD-30 and the Gate B resolution note.
+
+## Amendment B (Prompt 23I-D, 2026-12-04): discovery minutes, capability-specific Gate B
+
+- **Discovery minutes (implemented).** Discovery takes a minimum-minutes setting: presets 450, 900 and 1350, or a custom whole number from 0 to 10,000. The default is 900. Discovery never requires a scored role.
+- **Capability-specific Gate B.** Approval is recorded per capability: `discovery`, `assessment` (AI assessment) and `tactical-scoring:<role>`. Approving one does not approve another. Assessment also needs explicit authorization for external LLM processing.
+- **Optional tactical scoring.** A role is scored on real data only when its counting rules are validated and tactical scoring is recorded for it. Inside Forward is validated; Advanced Playmaker is not.
+- **Real-data access.** Real provider data is used only when the snapshot has recorded activation evidence bound to its manifest and approved for the capability requested. Otherwise the read fails closed.
+- **Open.** Real-data catalog and scoring paths are not wired (TD-36). No real player has a verified DOB yet (TD-38). Reviewer sign-off for Gate B is pending with Rico Fajar Afandi; no approval is recorded.
+
+## Amendment C (Prompt 23I-E): catalog wiring, discovery API and position-first UI
+
+- Catalog: `GET /api/scouting/catalog` returns a `discovery` section. Each supported season lists the newest active snapshot with a recorded `discovery` capability and its provenance. Tactical roles report `capability_not_approved` or `scoring_not_enabled_for_real_data` for provider data. The run catalog is unchanged and still offers only synthetic snapshots.
+- API: `POST /api/scouting/discovery` (session required) runs nine-position discovery and returns candidates, exclusions and abstentions with `dataProvenance`.
+- UI: the position-first panel requires at least one family, defaults to a 900-minute floor, and labels provider data as "Provider data. Not validated for scoring."
+- Gate B: real-data discovery needs an activation with the `discovery` capability and a manifest-bound permission. Real-data scoring needs a `tactical-scoring:<role>` capability and remains gated. Gate B sign-off is pending with the reviewer, Rico Fajar Afandi. No approval is recorded here.
+- Open: DOB verification for 26–45 eligible U23 players is not complete, so no real players are verified. TD-36 is resolved for discovery only.

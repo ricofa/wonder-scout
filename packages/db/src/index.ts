@@ -18,3 +18,14 @@ export {
   fixtureChecksum,
 } from './seed/synthetic.js';
 export { runMigrations } from './scripts/migrate.js';
+export {
+  ACTIVATION_SCOPE,
+  ActivationRefusal,
+  activateSnapshot,
+  dobPopulationChecksum,
+  verifiedDobPopulation,
+  type ApprovedPlayer,
+  type ActivationEvidence,
+  type ActivationGates,
+  type GateBCapability,
+} from './ingestion/activation.js';

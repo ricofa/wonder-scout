@@ -7,10 +7,10 @@ import {
   type DataSource,
   type Db,
 } from '@wonderscout/db';
-import type { SeasonCode } from '@wonderscout/scouting-engine';
-import { isSeasonCode } from './constants.js';
+import { ENGINE_PROVENANCE, PROVIDER_PROVENANCE, type PlayerDataProvenance, type SeasonCode } from '@wonderscout/scouting-engine';
+import { DISCOVERY_CAPABILITY, isSeasonCode } from './constants.js';
 import { ScoutingServiceError } from './errors.js';
-import { assertSnapshotActive, assertSyntheticSource } from './guards.js';
+import { assertCapabilityPermitted, assertSnapshotActive, assertSyntheticSource, isRegisteredSynthetic } from './guards.js';
 import { loadSnapshotInputs } from './loader.js';
 import { mapSnapshotToPlayerRecords, type MappedSnapshot, type SnapshotInputs } from './mapping.js';
 
@@ -29,13 +29,16 @@ export interface ValidatedSnapshot {
 export interface LoadedSnapshot extends ValidatedSnapshot {
   inputs: SnapshotInputs;
   mapped: MappedSnapshot;
+  /** The real label of the rows: `synthetic-fixture` for registered fixtures, `provider-data` otherwise. */
+  dataProvenance: PlayerDataProvenance;
 }
 
 /**
  * Loads one snapshot and applies every boundary guard, in the same order the scoring path uses:
- * exists, active, source exists, synthetic source, season supported.
+ * exists, active, source exists, source permitted for the capability, season supported. Without a capability only
+ * registered synthetic sources pass (scoring). With a capability, real sources pass only with recorded activation.
  */
-export async function loadValidatedSnapshot(db: Db, snapshotId: string): Promise<ValidatedSnapshot> {
+export async function loadValidatedSnapshot(db: Db, snapshotId: string, capability?: string): Promise<ValidatedSnapshot> {
   const snapshot = await findSnapshotById(db, snapshotId);
   if (!snapshot) {
     throw new ScoutingServiceError('snapshot_not_found', `snapshot ${snapshotId} does not exist`);
@@ -46,7 +49,8 @@ export async function loadValidatedSnapshot(db: Db, snapshotId: string): Promise
   if (!source) {
     throw new ScoutingServiceError('snapshot_inconsistent', `snapshot ${snapshot.id} references a missing source`);
   }
-  assertSyntheticSource(source);
+  if (capability === undefined) assertSyntheticSource(source);
+  else assertCapabilityPermitted(snapshot, source, capability);
 
   const season = await findSeasonById(db, snapshot.seasonId);
   if (!season || !isSeasonCode(season.code)) {
@@ -55,12 +59,27 @@ export async function loadValidatedSnapshot(db: Db, snapshotId: string): Promise
   return { snapshot, source, seasonCode: season.code };
 }
 
+/** The provenance a source's data carries: registered synthetic sources are fixtures, everything else is provider data. */
+export function dataProvenanceFor(source: DataSource): PlayerDataProvenance {
+  return isRegisteredSynthetic(source) ? ENGINE_PROVENANCE : PROVIDER_PROVENANCE;
+}
+
+/** The single metric namespace shared by every observation, or undefined when there is none or they are mixed (fail closed). */
+function uniformNamespace(observations: readonly { sourceNamespace: string }[]): string | undefined {
+  const namespaces = new Set(observations.map((o) => o.sourceNamespace));
+  return namespaces.size === 1 ? [...namespaces][0] : undefined;
+}
+
 /** Full validated load: boundary guards, rows read through the repositories, and the pure mapping. */
-export async function loadMappedSnapshot(db: Db, snapshotId: string): Promise<LoadedSnapshot> {
-  const validated = await loadValidatedSnapshot(db, snapshotId);
-  const inputs = await loadSnapshotInputs(db, validated.snapshot, validated.seasonCode);
-  const mapped = mapSnapshotToPlayerRecords(inputs);
-  return { ...validated, inputs, mapped };
+export async function loadMappedSnapshot(db: Db, snapshotId: string, capability?: string): Promise<LoadedSnapshot> {
+  const validated = await loadValidatedSnapshot(db, snapshotId, capability);
+  const dataProvenance = dataProvenanceFor(validated.source);
+  const inputs = await loadSnapshotInputs(db, validated.snapshot, validated.seasonCode, dataProvenance);
+  // The capability was checked by loadValidatedSnapshot. Only discovery on provider data may read a provider namespace.
+  const acceptedProviderNamespace =
+    capability === DISCOVERY_CAPABILITY && dataProvenance === PROVIDER_PROVENANCE ? uniformNamespace(inputs.observations) : undefined;
+  const mapped = mapSnapshotToPlayerRecords(inputs, dataProvenance, { acceptedProviderNamespace });
+  return { ...validated, inputs, mapped, dataProvenance };
 }
 
 /**

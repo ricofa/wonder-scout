@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { check, date, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { dataSources, players, seasons, teams } from './identity.js';
 import { positionGroup, snapshotStatus } from './enums.js';
 
@@ -26,6 +26,8 @@ export const dataSnapshots = pgTable(
     coverageReportHash: text('coverage_report_hash'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     activatedAt: timestamp('activated_at', { withTimezone: true }),
+    // Activation evidence (reviewer, scopes, gates, approved capabilities). Null for synthetic fixtures. Enforced in code.
+    activationEvidence: jsonb('activation_evidence'),
   },
   (t) => [
     uniqueIndex('data_snapshots_idempotency_uq').on(t.sourceId, t.seasonId, t.sourceChecksum, t.importVersion),

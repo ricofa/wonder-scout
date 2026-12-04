@@ -34,7 +34,8 @@ export {
 } from './read-model.js';
 export { buildSyntheticSnapshot, type FixtureOptions, type BuiltSnapshot } from './synthetic/snapshot-builder.js';
 export { mapSnapshotToPlayerRecords, type MappedSnapshot, type SnapshotInputs, type PlayerProvenance } from './mapping.js';
-export { assertSnapshotActive, assertSyntheticSource } from './guards.js';
+export { assertSnapshotActive, assertSyntheticSource, isRegisteredSynthetic } from './guards.js';
+export { dataProvenanceFor } from './read-model.js';
 export { persistRun, type PersistedRun, type PersistOutcome, type StoredRunResult } from './persist.js';
 export { ScoutingServiceError, type ScoutingServiceErrorCode } from './errors.js';
 export {
@@ -45,3 +46,5 @@ export {
   SUPPORTED_SEASONS,
 } from './constants.js';
 export { getScoutingCatalog, metricLabel, resetCatalogCacheForTests } from './catalog.js';
+export { runDiscovery, DISCOVERY_CAPABILITY, type DiscoveryResult } from './discovery.js';
+export { assertCapabilityPermitted } from './guards.js';

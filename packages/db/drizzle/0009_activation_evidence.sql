@@ -1,0 +1,1 @@
+ALTER TABLE "data_snapshots" ADD COLUMN "activation_evidence" jsonb;

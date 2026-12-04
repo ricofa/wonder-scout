@@ -73,15 +73,18 @@ export async function ensureSeason(db: Db, code: FixtureOptions['season']) {
   return upsertSeason(db, { code, startDate: SEASON_START[code] });
 }
 
-/** Registers the metric definitions used by the fixture once, in the synthetic namespace. */
-export async function ensureMetricDefinitions(db: Db, keys: readonly string[]) {
+/** Namespace of a fictional provider fixture. Provider-shaped fixtures never carry the synthetic namespace. */
+export const FIXTURE_PROVIDER_NAMESPACE = 'fictional-provider';
+
+/** Registers the metric definitions used by the fixture once, in the namespace of its source. */
+export async function ensureMetricDefinitions(db: Db, keys: readonly string[], namespace: string = SYNTHETIC_NAMESPACE) {
   const out = new Map<string, Awaited<ReturnType<typeof defineMetric>>>();
   for (const key of keys) {
-    const existing = await findMetricDefinition(db, { sourceNamespace: SYNTHETIC_NAMESPACE, metricKey: key, version: 1 });
+    const existing = await findMetricDefinition(db, { sourceNamespace: namespace, metricKey: key, version: 1 });
     const definition =
       existing ??
       (await defineMetric(db, {
-        sourceNamespace: SYNTHETIC_NAMESPACE,
+        sourceNamespace: namespace,
         metricKey: key,
         version: 1,
         unit: key === 'minutes' ? 'minutes' : 'count',
@@ -111,7 +114,7 @@ export async function buildSyntheticSnapshot(db: Db, options: FixtureOptions): P
     rightsStatus: source.rightsStatus,
   });
 
-  const definitions = await ensureMetricDefinitions(db, ALL_KEYS);
+  const definitions = await ensureMetricDefinitions(db, ALL_KEYS, options.source === undefined ? SYNTHETIC_NAMESPACE : FIXTURE_PROVIDER_NAMESPACE);
   const rand = prng(options.seed);
 
   const checksum = `checksum-${options.label}-${options.season}`;

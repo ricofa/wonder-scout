@@ -21,6 +21,8 @@ export {
 } from './contract.js';
 export {
   ENGINE_PROVENANCE,
+  PROVIDER_PROVENANCE,
+  type PlayerDataProvenance,
   ENGINE_VERSION,
   type AbstentionCode,
   type DobRecord,
@@ -45,3 +47,4 @@ export {
   type SeasonCode,
   type SourceId,
 } from './types.js';
+export { discoverCandidates, type DiscoveryPlayer, type DiscoveryQuery, type DiscoveryOutput, type DiscoveredPlayer } from './discovery.js';

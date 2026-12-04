@@ -53,6 +53,7 @@ export async function listEvidenceSourceIds(db: Db, metricObservationId: string)
 /** One stored observation with the definition it was calculated under and the source rows it cites. */
 export interface SnapshotObservation {
   observationId: string;
+  aggregationPolicy: string;
   playerId: string;
   metricKey: string;
   sourceNamespace: string;
@@ -109,6 +110,7 @@ export async function listSnapshotObservations(db: Db, snapshotId: string): Prom
     metricVersion: definition.version,
     unit: definition.unit,
     formula: definition.formula,
+    aggregationPolicy: definition.aggregationPolicy,
     calculationVersion: observation.calculationVersion,
     value: observation.value,
     nullReason: observation.nullReason,

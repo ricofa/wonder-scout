@@ -1,4 +1,4 @@
-import type { DobRecord, MetricInput, PlayerRecord, SeasonCode } from '@wonderscout/scouting-engine';
+import { PROVIDER_PROVENANCE, type DobRecord, type MetricInput, type PlayerDataProvenance, type PlayerRecord, type SeasonCode } from '@wonderscout/scouting-engine';
 import {
   ENGINE_SOURCE,
   MINUTES_METRIC_KEY,
@@ -35,6 +35,8 @@ export interface PlayerInput {
 }
 
 export interface ObservationInput {
+  /** The stored aggregation rule of the metric (season totals), so evidence can state how the value was built. */
+  aggregationPolicy?: string | undefined;
   playerId: string;
   metricKey: string;
   sourceNamespace: string;
@@ -53,6 +55,8 @@ export interface PositionRecordInput {
   id: string;
   sourceRowKey: string;
   rawValue: string | null;
+  /** Set by provider loaders, which cite the player directly. Synthetic rows carry the player in their row key instead. */
+  playerId?: string | undefined;
 }
 
 export interface SnapshotInputs {
@@ -89,7 +93,25 @@ export interface MappedSnapshot {
   metricDefinitions: MetricDefinitionRef[];
 }
 
-export function mapSnapshotToPlayerRecords(input: SnapshotInputs): MappedSnapshot {
+/** `provenance` is the source's real label: real rows stay `provider-data` and are never reported as synthetic. */
+export interface MappingOptions {
+  /**
+   * Provider-data only: the one metric namespace the caller is authorized to read (for discovery, the namespace shared by
+   * every observation of the approved snapshot). Undefined means no provider namespace is accepted.
+   */
+  acceptedProviderNamespace?: string | undefined;
+}
+
+/** Validated, keyed view of one snapshot's rows. Shared by the scoring mapper and the discovery population. */
+export interface SnapshotIndex {
+  season: SeasonCode;
+  statByPlayer: Map<string, StatRowInput>;
+  playerById: Map<string, PlayerInput>;
+  observationsByPlayer: Map<string, Map<string, ObservationInput>>;
+  positionByPlayer: Map<string, { code: string; sourceRecordId: string }>;
+}
+
+export function indexSnapshot(input: SnapshotInputs, provenance: PlayerDataProvenance, options: MappingOptions): SnapshotIndex {
   assertCitationsStayInSnapshot(input);
   if (!isSeasonCode(input.seasonCode)) {
     fail(`season ${input.seasonCode} is not a season the engine supports`);
@@ -110,11 +132,17 @@ export function mapSnapshotToPlayerRecords(input: SnapshotInputs): MappedSnapsho
 
   const observationsByPlayer = new Map<string, Map<string, ObservationInput>>();
   for (const observation of input.observations) {
-    // Real-data blocking at the metric level: a definition outside the synthetic namespace is refused outright.
-    if (observation.sourceNamespace !== SYNTHETIC_NAMESPACE) {
+    // Metric-level namespace guard. Synthetic fixtures read only the synthetic namespace. Provider data reads only the
+    // single namespace the caller was approved for (discovery on an approved snapshot). Everything else is refused.
+    const accepted =
+      provenance === PROVIDER_PROVENANCE
+        ? options.acceptedProviderNamespace !== undefined && observation.sourceNamespace === options.acceptedProviderNamespace
+        : observation.sourceNamespace === SYNTHETIC_NAMESPACE;
+    if (!accepted) {
+      const allowed = provenance === PROVIDER_PROVENANCE ? (options.acceptedProviderNamespace ?? 'none approved') : SYNTHETIC_NAMESPACE;
       throw new ScoutingServiceError(
         'real_data_blocked',
-        `metric ${observation.metricKey} belongs to namespace "${observation.sourceNamespace}"; only "${SYNTHETIC_NAMESPACE}" is accepted`,
+        `metric ${observation.metricKey} belongs to namespace "${observation.sourceNamespace}"; only "${allowed}" is accepted`,
       );
     }
     if (!statByPlayer.has(observation.playerId)) {
@@ -130,17 +158,32 @@ export function mapSnapshotToPlayerRecords(input: SnapshotInputs): MappedSnapsho
 
   const positionByPlayer = new Map<string, { code: string; sourceRecordId: string }>();
   for (const record of input.positionRecords) {
-    const match = POSITION_ROW_KEY_PATTERN.exec(record.sourceRowKey);
-    const playerId = match?.groups?.['playerId'];
-    const recordSeason = match?.groups?.['season'];
-    if (!playerId || !recordSeason) fail(`position record ${record.id} has an unexpected row key`);
-    if (recordSeason !== season) fail(`position record for ${recordSeason} found in a ${season} snapshot`);
+    let playerId: string | undefined;
+    if (record.playerId !== undefined) {
+      playerId = record.playerId;
+    } else {
+      const match = POSITION_ROW_KEY_PATTERN.exec(record.sourceRowKey);
+      const recordSeason = match?.groups?.['season'];
+      playerId = match?.groups?.['playerId'];
+      if (!playerId || !recordSeason) fail(`position record ${record.id} has an unexpected row key`);
+      if (recordSeason !== season) fail(`position record for ${recordSeason} found in a ${season} snapshot`);
+    }
     if (!statByPlayer.has(playerId)) fail(`position record for player ${playerId} with no stat row in this snapshot`);
     if (positionByPlayer.has(playerId)) fail(`duplicate position record for player ${playerId}`);
     const code = record.rawValue?.trim() ?? '';
     if (code === '') fail(`position record for player ${playerId} has no position code`);
     positionByPlayer.set(playerId, { code, sourceRecordId: record.id });
   }
+
+  return { season, statByPlayer, playerById, observationsByPlayer, positionByPlayer };
+}
+
+export function mapSnapshotToPlayerRecords(
+  input: SnapshotInputs,
+  provenance: PlayerDataProvenance = 'synthetic-fixture',
+  options: MappingOptions = {},
+): MappedSnapshot {
+  const { season, statByPlayer, playerById, observationsByPlayer, positionByPlayer } = indexSnapshot(input, provenance, options);
 
   const players: PlayerRecord[] = [];
   const provenanceByPlayer = new Map<string, PlayerProvenance>();
@@ -162,7 +205,12 @@ export function mapSnapshotToPlayerRecords(input: SnapshotInputs): MappedSnapsho
     const minutesSourceRecordId = singleSourceRecord(minutesObservation, playerId);
 
     const position = positionByPlayer.get(playerId);
-    if (!position) fail(`player ${playerId} has no position record in this snapshot`);
+    if (!position) {
+      // Provider players without an exact position have no family, so they are left out of the mapped set rather
+      // than failing the snapshot. Synthetic snapshots must still carry a position for every player.
+      if (provenance === PROVIDER_PROVENANCE) continue;
+      fail(`player ${playerId} has no position record in this snapshot`);
+    }
 
     const metrics: Record<string, MetricInput> = {};
     for (const [metricKey, observation] of observed) {
@@ -172,7 +220,7 @@ export function mapSnapshotToPlayerRecords(input: SnapshotInputs): MappedSnapsho
     }
 
     players.push({
-      provenance: 'synthetic-fixture',
+      provenance,
       playerId,
       season,
       position: position.code,
@@ -219,7 +267,7 @@ function singleSourceRecord(observation: ObservationInput, playerId: string): st
   return only;
 }
 
-function dobFor(player: PlayerInput): DobRecord {
+export function dobFor(player: PlayerInput): DobRecord {
   switch (player.dobVerificationStatus) {
     case 'verified': {
       if (!player.birthDate || !player.dobSourceRef) {
