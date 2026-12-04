@@ -3,7 +3,7 @@
  * synthetic outputs, and the Lens export of a run that includes a failed evaluation (local OTLP receiver, no model call).
  */
 import type { CompletionModel } from '@anvia/core';
-import { runEvalCli } from '@anvia/core/evals';
+import { defaultEvalTraceSelector, runEvalCli } from '@anvia/core/evals';
 import { describe, expect, it } from 'vitest';
 import {
   assessmentEvalCases,
@@ -139,5 +139,19 @@ describe('Lens export of native eval runs', () => {
     expect(raw).toContain('candidate_coverage_all_five');
     expect(raw).toContain('assessment-run-synthetic-2');
     expect(raw).toContain('trace-synthetic');
+  });
+});
+
+describe('assessment trace correlation (Prompt 25D)', () => {
+  it('links each case to its assessment trace through the default trace selector', async () => {
+    const [evalCase] = assessmentEvalCases([fixture()]);
+    const trace = await defaultEvalTraceSelector({ suiteName: 'assessment-grounding', case: evalCase!, output: undefined });
+    expect(trace).toEqual({ observer: 'lens', traceId: 'trace-synthetic' });
+  });
+
+  it('leaves a case unlinked when the attempt has no trace, instead of linking a placeholder', async () => {
+    const [evalCase] = assessmentEvalCases([{ ...fixture(), assessmentTraceId: null }]);
+    const trace = await defaultEvalTraceSelector({ suiteName: 'assessment-grounding', case: evalCase!, output: undefined });
+    expect(trace).toBeUndefined();
   });
 });

@@ -70,6 +70,8 @@ export function assessmentEvalCases(fixtures: readonly AssessmentFixture[]): Eva
       runId: fixture.runId,
       assessmentTraceId: fixture.assessmentTraceId ?? 'none',
       snapshotId: fixture.snapshotId,
+      // Read by the SDK's default trace selector, so each Eval case links to its assessment trace in Lens.
+      ...(fixture.assessmentTraceId ? { traceId: fixture.assessmentTraceId, traceObserver: 'lens' } : {}),
     },
   }));
 }

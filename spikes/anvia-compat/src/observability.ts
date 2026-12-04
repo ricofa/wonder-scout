@@ -18,6 +18,9 @@ function secretPatterns(secrets: readonly string[]) {
  * Lens client with redaction of inputs, outputs, errors and metadata. `secrets` are redacted verbatim wherever they
  * appear. `safe` (default) omits prompt, response and tool payloads; `full` captures them, after redaction.
  */
+/** Service name shared with the WonderScout workflow telemetry, so Evals and the traces they link to group together. */
+export const WONDERSCOUT_SERVICE_NAME = 'wonderscout-scouting-workflow';
+
 export function createLensClient(
   connection: LensConnection,
   secrets: readonly string[] = [],
@@ -25,8 +28,9 @@ export function createLensClient(
 ): LensClient {
   return new LensClient({
     ...connection,
-    serviceName: 'wonderscout-anvia-compat-spike',
-    environment: 'spike',
+    serviceName: WONDERSCOUT_SERVICE_NAME,
+    // Same default the API uses for its Lens telemetry (NODE_ENV, else development).
+    environment: process.env.NODE_ENV ?? 'development',
     captureMode,
     redactInputs: true,
     redactOutputs: true,

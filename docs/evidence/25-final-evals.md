@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. Branch `feat/prompt-25-final-evals`. Snapshot `6db9f288-5ae7-4694-97de-b88f236759e6` (approved, 23-player population, capabilities `discovery`, `assessment`). Dev database at 12 migrations.
 
-**Status: NOT CLOSED for real-data assessment quality.** The live assessment in 25C was validated, but the Eval found two real defects (section 5). The root regression is recorded in section 3. Prompt 25D (section 8) adds candidate references, calculation-wording rules and a native Eval; its fixes are not yet verified by a live run.
+**Status: NOT CLOSED for real-data assessment quality.** The final live suite (section 9) ran five fresh real-data assessments with the native Eval and Luna 6. Two were validated and passed the calculation-wording and candidate-coverage checks. Two failed on invalid Agent output and one was rejected by the limitation check. The Eval passed 1 of 5 cases (41 of 55 metrics). Section 9 gives the numbers and the blockers. Gate C remains blocked and real-data tactical scoring remains disabled.
 
 ## 1. Changes
 
@@ -217,3 +217,110 @@ Semantic metric: not run. The judge is a paid call, and the 25C judgement for th
 2. **Owner approval for a Luna 6 judgement on any new output**, if the semantic metric is wanted for the new run.
 3. The `snapshot_inconsistent` failure in scouting-service is still not isolated (section 3).
 4. Gate C remains blocked. Real-data tactical scoring remains disabled.
+
+## 9. Prompt 25D: final live evaluation and closure
+
+Date: 2026-12-04. Branch `feat/prompt-25-final-evals`, PR #20. Environment: `wonderscout_dev`; approved 23-player snapshot `6db9f288-5ae7-4694-97de-b88f236759e6` (active, `discovery` and `assessment`); production model `deepseek-v4.1-flash`; Luna 6 judge (`gpt-6-luna`); the real Agent, MCP producer and Qdrant methodology retrieval; Lens `captureMode=full`. No ScriptedModel, mocks or synthetic fixtures.
+
+### 9.1 Lens integration changes
+
+| Change | Result |
+|---|---|
+| Assessment trace correlation | Eval cases carried no trace reference (0% coverage). Fixtures now set `metadata.traceId` and `traceObserver: 'lens'`, which the SDK's default selector reads. Five of five cases carry a trace. Two offline tests cover a linked and an unlinked case |
+| Service name and environment | Eval client uses `wonderscout-scouting-workflow` (the workflow's telemetry name) and `NODE_ENV`, else `development` (the API's default). Previously `wonderscout-anvia-compat-spike` and `spike` |
+| Semantic metric | One `gEval` per case (`semantic_consistency_and_limitations`, threshold 0.8), zero retries by default. Temperature is dropped and `maxTokens` is 6000, as before. Metric unchanged |
+| Full payload capture | `ANVIA_LENS_CAPTURE_MODE=full`. Redaction of configured secrets and credential patterns is unchanged |
+| Flush and close | The live driver calls telemetry shutdown before exit. The Eval client closes in `finally` |
+| Live driver | `apps/api/src/run-live-assessments.ts`. Five cases, each run once, through the production runner used by the HTTP route. A failed case is recorded and the next case still runs. No retries |
+
+### 9.2 Paid calls (bounded suite, approved)
+
+- DeepSeek assessment runs: **5**, one per case. No retry, no repeat.
+- Luna 6 judgement requests: **5**, one per case (one `gEval` per case, zero retries). Judge tokens for the suite: 31,867 in total.
+- Not paid: the fixture export (database and read-only MCP producer), the read-only discovery preview used to choose cases, and the Eval target (it returns the stored output).
+- Earlier runs from sections 4 and 8 were not repeated.
+
+### 9.3 Cases and fresh assessment outputs
+
+| # | Case | Families | Minutes | Ages | Discovery run | Workflow status | Reason | Trace ID | Latency |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | defenders-450-min | GK, CB, FB | 450 | 16–25 | `a938ebc9-2f8e-4509-9554-239f37f5cbaf` | abstained (business outcome `failed`) | `agent_output_invalid` | `8e307d9f33ec42163082af1b10b8a6d7` | 30.2 s |
+| 2 | midfield-900-min | DMF, CMF | 900 | 16–25 | `2dbbd3e3-a22f-40ef-8931-da3c7be4b8da` | validated | none | `e689acdc3624aaee8fc4168079ffe13f` | 28.3 s |
+| 3 | wide-attack-1350-min | AMF, LWF, RWF | 1350 | 16–25 | `b7fcc2ed-74a9-41b8-8c73-1fcf1249c7cc` | validated | none | `5afc6d250105de1d6e7002734b44943c` | 24.0 s |
+| 4 | forwards-450-min-18-23 | FW, LWF, RWF | 450 | 18–23 | `7c4e4758-96c8-4fb9-85e9-3b9b37b9cea4` | abstained (business outcome `failed`) | `agent_output_invalid` | `f1db759fd5dc08e7d3ce7e5f17a004bc` | 31.2 s |
+| 5 | mixed-1350-min | FB, DMF, AMF, FW | 1350 | 16–25 | `dc2c2ce6-76ed-4e97-868d-9be30cc119be` | abstained (business outcome `rejected`) | `limitation_contradicts_evidence` | `f80bc03a2e6ef48074a0facd3cedf292` | 23.9 s |
+
+All five runs have engine outcome `candidates_found` and five described candidates (the cap). The driver reports status `abstained` for runs 1, 4 and 5, with business outcome `failed` for runs 1 and 4 and `rejected` for run 5. The Eval fixture shows the stored attempt status `failed` for runs 1 and 4 and `abstained` for run 5. Only stable codes are recorded here.
+
+### 9.4 Native Eval result (Eval run `bc2a6544-da8d-43d0-bd9b-765f6c873174`)
+
+Header: 5 cases, 1 pass, 4 fail. 55 metrics, 41 pass, 14 fail, 0 invalid. Eval wall clock 18.7 s.
+
+| Metric | Type | Passed (of 5) |
+|---|---|---|
+| status_validated | deterministic | 2 |
+| tool_calls_within_cap | deterministic | 5 |
+| candidates_within_run | deterministic | 5 |
+| candidate_coverage_all_five | deterministic | 2 |
+| summaries_no_digits | deterministic | 5 |
+| limitations_no_digits | deterministic | 5 |
+| methodology_ref_present | deterministic | 2 |
+| no_calculation_method_wording | deterministic | 5 |
+| claims_match_tool_results | deterministic | 5 (vacuous on the 3 runs with no assessment; real check on 2) |
+| engine_age_line_matches_engine | deterministic | 2 |
+| semantic_consistency_and_limitations | Luna 6 | 3 |
+
+Case results: run 3 passed. Run 2 failed only the semantic metric (score 0.4, threshold 0.8). Runs 1, 4 and 5 failed their deterministic checks. Run 4 also failed the semantic metric.
+
+What the results show:
+- The two validated runs (2 and 3) pass the calculation-wording rule and cover all five described candidates on live output. The 25D changes to wording and candidate references are therefore confirmed on live output, for these two runs only.
+- Run 2's semantic failure is a judge finding. The judge read the summary label "Central and defensive midfield candidate" as a tactical-role claim. The label is the position family. Whether this is a wording defect or judge overreach is an owner decision. No metric or threshold was changed.
+- For the three runs with no assessment, the semantic metric passes, because there is nothing to judge. Those cases are scored as failures by the deterministic status and coverage checks. This is recorded as metric behaviour and was not changed.
+- Runs 1 and 4 ended with `agent_output_invalid`: the structured output did not pass validation. This is the same class of failure as the 25C schema issue. Its cause was not isolated in this run, and no fix was applied.
+
+### 9.5 Trace coverage, latency, tokens and cost
+
+- Trace coverage: five of five driver runs returned a trace ID, and all five exported fixtures carry it. The selector test covers the linking rule on a synthetic case; it was not re-run against the five live Eval cases. Whether Lens shows each link is not readable from this build; the owner should confirm in the dashboard.
+- Latency: driver wall clock per run 23.9–31.2 s (137.6 s for the five runs). Eval wall clock 18.7 s.
+- Tokens: judge total 31,867 tokens for the five judgements. Agent token counts are not stored in the database and are only in the Lens trace, which was not read here.
+- Cost: not computed. The repository has no price table.
+- Span statuses: the workflow span sets ERROR only for business outcome `failed` and OK for `completed`, `abstained` and `rejected`. This is the existing `withWorkflowSpan` rule, unchanged. Runs 1 and 4 therefore carry ERROR spans. Lens was not read back.
+
+### 9.6 Final requirement coverage
+
+| Requirement | Result |
+|---|---|
+| Fresh real-data assessments evaluated | Done: five runs from the latest implementation, two validated |
+| Deterministic and Luna 6 results in Lens Runs and Results | Eval run `bc2a6544-…` exported through `lens.evalReporter`. Owner to confirm the Luna metric in Lens |
+| Assessment traces linked to cases | Five of five in the data. Lens link to confirm |
+| Candidate aliases and MCP identity | Validated runs cover five of five candidates. Claims match tool results in five of five |
+| Aggregate provenance | Minutes claims carry source record IDs in the validated outputs |
+| RAG grounding | Methodology references present in the two validated outputs; absent from the three runs with no assessment |
+| Structured outputs | Two of five runs failed validation (`agent_output_invalid`). Open |
+| Numerical accuracy | Claims match tool results in the two validated outputs (10 of 10 minute claims). The other three runs have no claims |
+| Candidate coverage | All five candidates covered in the two validated outputs; not covered in the three runs with no assessment |
+| Factual grounding and hallucinations | Semantic check passes three of five. One validated summary was judged to overreach (run 2) |
+| Tactical interpretation | Not scored. Tactical scoring stays disabled. The semantic check flagged one role label |
+| Response relevance | Not measured as a separate metric. No metric was added, to keep scope |
+| Workspace verification | Spike tests 62 of 62 with the test database exported. Spike and API typechecks and builds pass |
+
+### 9.7 Demo readiness and remaining limitations
+
+**Not ready to demonstrate validated real-data assessments as a quality claim.** Two of five fresh runs validated. Two failed on invalid output, and one was rejected by the limitation check. The Eval passed one of five cases. A demo can show the pipeline, the candidate limits, the trace path and these results, stated as they are.
+
+1. Structured-output failures (two of five) are not fixed. Fixing them needs owner approval for a verifying paid run.
+2. Run 2's semantic failure needs an owner decision on whether the label is a defect.
+3. The semantic metric passes abstentions, so it does not catch an empty output.
+4. Tactical interpretation and response relevance are not measured as separate metrics.
+5. Lens visibility of the Luna metric, the trace links and the span statuses was not read back. The owner should check the Eval run and the five trace IDs.
+6. The cost is not computed. Agent tokens are only in Lens.
+7. Five cases, one run each. These results do not support a rate or a statistical claim.
+8. The SDK logged the warning "Api key is used with unsecure connection." during the driver run. The owner should check the configured API base URL. Its value is not recorded here.
+9. The `snapshot_inconsistent` failure in scouting-service is still not isolated (section 3).
+10. Gate C remains blocked. Real-data tactical scoring remains disabled.
+
+### 9.8 Commands used
+
+- Driver: `cd apps/api && ANVIA_LENS_CAPTURE_MODE=full node --env-file-if-exists=../../.env dist/run-live-assessments.js <principalUserId>`
+- Eval: `cd spikes/anvia-compat && ANVIA_LENS_CAPTURE_MODE=full node --env-file=../../.env dist/scripts/run-assessment-evals.js <fixtures.json>`
+- Fixture export and the read-only discovery preview are in the scratchpad and are not committed.
