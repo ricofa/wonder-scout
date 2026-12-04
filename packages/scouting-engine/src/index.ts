@@ -27,6 +27,7 @@ export {
   type AbstentionCode,
   type DobRecord,
   type EngineProvenance,
+  type AggregateEvidence,
   type EvidenceRef,
   type ExclusionCode,
   type MetricInput,

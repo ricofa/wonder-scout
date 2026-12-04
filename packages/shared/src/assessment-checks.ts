@@ -71,6 +71,15 @@ const UNSUPPORTED_RULES: readonly LexicalRule[] = [
   },
 ];
 
+/**
+ * OpenPlay season totals are sums of match-level player rows. The tool result does not describe them as events,
+ * deduplicated or calculated, so neither a summary nor a limitation may say how a total was produced (Prompt 25D).
+ */
+const CALCULATION_METHOD_RULE: LexicalRule = {
+  label: 'calculation method',
+  pattern: /\b(?:events?|event-derived|deduplicat\w*|de-duplicat\w*|match[- ]rows?|summed|sums?|sum of|aggregat\w*|calculat\w*|computed|derived)\b/i,
+};
+
 const NON_LATIN_LETTER = /\p{L}/u;
 const LATIN_LETTER = /\p{Script=Latin}/u;
 
@@ -109,7 +118,7 @@ export function checkSummary(summary: string): AbstentionReason[] {
       message: `the summary states a comparison between players (${quoted(comparative)}); comparisons are shown from the measured values instead`,
     });
   }
-  const unsupported = matchedLabels(text, UNSUPPORTED_RULES);
+  const unsupported = matchedLabels(text, [...UNSUPPORTED_RULES, CALCULATION_METHOD_RULE]);
   if (unsupported.length > 0) {
     reasons.push({
       code: 'unsupported_claim',
@@ -160,16 +169,21 @@ export function checkSummaryNumbers(summary: string, groundedValues: readonly nu
 const DENIES_NORMALISATION = /\b(?:cannot|can't|could not|couldn't|not|no|never|without)\b[^.]{0,40}\bnormali[sz]/i;
 
 export function checkLimitation(limitation: string, normalizations: readonly Normalization[]): AbstentionReason[] {
+  const reasons: AbstentionReason[] = [];
   const allNormalised = normalizations.length > 0 && normalizations.every((n) => n === 'per90');
   if (allNormalised && DENIES_NORMALISATION.test(limitation)) {
-    return [
-      {
-        code: 'limitation_contradicts_evidence',
-        message: 'a limitation says values cannot be normalised, but every claimed value is normalised per 90 minutes',
-      },
-    ];
+    reasons.push({
+      code: 'limitation_contradicts_evidence',
+      message: 'a limitation says values cannot be normalised, but every claimed value is normalised per 90 minutes',
+    });
   }
-  return [];
+  if (matchedLabels(limitation.trim(), [CALCULATION_METHOD_RULE]).length > 0) {
+    reasons.push({
+      code: 'unsupported_claim',
+      message: 'a limitation describes how a value was produced, which the tool evidence does not state',
+    });
+  }
+  return reasons;
 }
 
 /** A limitation that says age or date-of-birth evidence is absent or was not retrieved. */

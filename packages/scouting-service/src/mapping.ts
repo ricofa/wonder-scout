@@ -7,6 +7,7 @@ import {
   isSeasonCode,
 } from './constants.js';
 import { ScoutingServiceError } from './errors.js';
+import { ownedMatchRows, type AggregateEvidence, type ProviderAggregateSources } from './aggregate-provenance.js';
 
 /**
  * Pure mapping from stored snapshot rows to engine input. No database access, no clock, no randomness.
@@ -95,6 +96,11 @@ export interface MappedSnapshot {
 
 /** `provenance` is the source's real label: real rows stay `provider-data` and are never reported as synthetic. */
 export interface MappingOptions {
+  /**
+   * Provider-data only: the match rows and external ids season totals are checked against. Required whenever the
+   * provenance is provider data; a provider citation is refused without them.
+   */
+  providerAggregates?: ProviderAggregateSources | undefined;
   /**
    * Provider-data only: the one metric namespace the caller is authorized to read (for discovery, the namespace shared by
    * every observation of the approved snapshot). Undefined means no provider namespace is accepted.
@@ -202,7 +208,8 @@ export function mapSnapshotToPlayerRecords(
     if (minutesObservation.value !== stat.minutes) {
       fail(`player ${playerId}: minutes observation ${minutesObservation.value} differs from stat row ${stat.minutes}`);
     }
-    const minutesSourceRecordId = singleSourceRecord(minutesObservation, playerId);
+    const minutesCitation = citationFor(minutesObservation, playerId, provenance, options);
+    const minutesSourceRecordId = minutesCitation.sourceRecordId;
 
     const position = positionByPlayer.get(playerId);
     if (!position) {
@@ -216,7 +223,7 @@ export function mapSnapshotToPlayerRecords(
     for (const [metricKey, observation] of observed) {
       recordDefinition(definitions, observation);
       if (metricKey === MINUTES_METRIC_KEY) continue;
-      metrics[metricKey] = metricInputFor(observation);
+      metrics[metricKey] = metricInputFor(observation, provenance, options);
     }
 
     players.push({
@@ -225,7 +232,11 @@ export function mapSnapshotToPlayerRecords(
       season,
       position: position.code,
       source: ENGINE_SOURCE,
-      minutes: { value: stat.minutes, sourceRecordId: minutesSourceRecordId },
+      minutes: {
+        value: stat.minutes,
+        sourceRecordId: minutesSourceRecordId,
+        ...(minutesCitation.aggregate === undefined ? {} : { aggregate: minutesCitation.aggregate }),
+      },
       dob: dobFor(player),
       metrics,
     });
@@ -243,7 +254,40 @@ export function mapSnapshotToPlayerRecords(
   };
 }
 
-function metricInputFor(observation: ObservationInput): MetricInput {
+interface Citation {
+  /** The anchor record the engine keeps as its single evidence pointer. */
+  sourceRecordId: string;
+  /** Present for provider aggregates: every contributing record, checked complete. */
+  aggregate?: AggregateEvidence;
+}
+
+/**
+ * Evidence for one observed value. Synthetic data cites exactly one record. Provider season totals must cite every
+ * match row the player owns (the 23I-J rule, shared with discovery); a partial or foreign citation is refused. When no
+ * match row is owned, exactly one record must be cited.
+ */
+function citationFor(observation: ObservationInput, playerId: string, provenance: PlayerDataProvenance, options: MappingOptions): Citation {
+  if (provenance !== PROVIDER_PROVENANCE) return { sourceRecordId: singleSourceRecord(observation, playerId) };
+  const sources = options.providerAggregates;
+  if (sources === undefined) fail(`player ${playerId}: provider aggregate sources were not loaded for ${observation.metricKey}`);
+  const cited = [...observation.sourceRecordIds].sort();
+  const owned = ownedMatchRows(playerId, sources.matchRows, sources.externalIds, options.acceptedProviderNamespace);
+  if (owned.length > 0) {
+    if (cited.length !== owned.length || cited.some((id, i) => id !== owned[i])) {
+      fail(`player ${playerId}: metric ${observation.metricKey} cites ${cited.length} of ${owned.length} match rows; a season total must cite all of them`);
+    }
+  } else if (cited.length !== 1) {
+    fail(`player ${playerId}: metric ${observation.metricKey} must cite exactly one source record`);
+  }
+  const anchor = cited[0];
+  if (anchor === undefined) fail(`player ${playerId}: metric ${observation.metricKey} cites no source record`);
+  return {
+    sourceRecordId: anchor,
+    aggregate: { sourceRecordIds: cited, matchRowCount: owned.length, aggregationPolicy: observation.aggregationPolicy ?? null },
+  };
+}
+
+function metricInputFor(observation: ObservationInput, provenance: PlayerDataProvenance, options: MappingOptions): MetricInput {
   if (observation.value === null) {
     if (observation.sourceRecordIds.length > 0) {
       fail(`metric ${observation.metricKey} is unobserved but cites source records`);
@@ -251,10 +295,12 @@ function metricInputFor(observation: ObservationInput): MetricInput {
     if (!observation.nullReason) fail(`metric ${observation.metricKey} is unobserved without a null reason`);
     return { value: null, source: ENGINE_SOURCE, sourceRecordId: null, nullReason: observation.nullReason };
   }
+  const citation = citationFor(observation, observation.playerId, provenance, options);
   return {
     value: observation.value,
     source: ENGINE_SOURCE,
-    sourceRecordId: singleSourceRecord(observation, observation.playerId),
+    sourceRecordId: citation.sourceRecordId,
+    ...(citation.aggregate === undefined ? {} : { aggregate: citation.aggregate }),
   };
 }
 

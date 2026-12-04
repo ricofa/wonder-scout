@@ -21,7 +21,9 @@ import {
   notJson,
   requestStatsForAllCandidates,
   spamToolCalls,
+  type ScriptStep,
 } from './scripted-model.js';
+import { redactForCapture } from '../src/telemetry.js';
 
 /**
  * Workflow integration: validated synthetic snapshot in PostgreSQL -> engine -> real MCP stdio producer ->
@@ -439,4 +441,134 @@ describe('concurrency', () => {
     const rows = await assessmentRowsFor([...runIds][0]!);
     expect(rows).toHaveLength(1);
   }, 180_000);
+});
+
+/** Span status follows the business outcome (25B): ERROR only for technical failures, OK for every expected result. */
+describe('workflow span status and business outcome', () => {
+  function tracedRun(): { exporter: InMemorySpanExporter; provider: NodeTracerProvider; telemetry: NonNullable<ScoutingWorkflowDeps['telemetry']> } {
+    const exporter = new InMemorySpanExporter();
+    const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    provider.register();
+    const tracer = provider.getTracer('workflow-status-test');
+    return { exporter, provider, telemetry: { tracer, agentObserver: createOtelObserver({ tracer, captureMode: 'safe' }) } };
+  }
+
+  function rootOf(exporter: InMemorySpanExporter) {
+    return exporter.getFinishedSpans().find((span) => span.name === 'scouting.workflow');
+  }
+
+  it('sets OK on a validated run and on the Agent run, with business outcome completed', async () => {
+    const { exporter, provider, telemetry } = tracedRun();
+    const model = new ScriptedModel('scripted-status-ok', [requestStatsForAllCandidates, answerFromEvidence()]);
+    const result = await runScoutingWorkflow(depsFor(userA, model, { telemetry }), ctxOf(userA), requestFor('wf-status-ok'));
+
+    expect(result.businessOutcome).toBe('completed');
+    const root = rootOf(exporter);
+    expect(root?.status.code).toBe(SpanStatusCode.OK);
+    expect(root?.attributes['workflow.business_outcome']).toBe('completed');
+    const agentRoot = exporter.getFinishedSpans().find((span) => span.name.startsWith('agent.Scouting Workflow Agent'));
+    expect(agentRoot?.status.code).toBe(SpanStatusCode.OK);
+    await provider.shutdown();
+  }, 120_000);
+
+  it('keeps an expected abstention OK: no model call, business outcome abstained', async () => {
+    const { exporter, provider, telemetry } = tracedRun();
+    const disabled: RoleDefinition[] = ROLE_REGISTRY.map((role) =>
+      role.id === 'advanced-playmaker' ? { ...role, status: 'disabled' as const } : role,
+    );
+    const model = new ScriptedModel('scripted-status-abstain', [requestStatsForAllCandidates, answerFromEvidence()]);
+    const result = await runScoutingWorkflow(depsFor(userA, model, { roles: disabled, telemetry }), ctxOf(userA), requestFor('wf-status-abstain'));
+
+    expect(result.businessOutcome).toBe('abstained');
+    expect(rootOf(exporter)?.status.code).toBe(SpanStatusCode.OK);
+    await provider.shutdown();
+  }, 120_000);
+
+  it('marks a validator refusal OK but business outcome rejected, distinct from a failure', async () => {
+    const { exporter, provider, telemetry } = tracedRun();
+    const model = new ScriptedModel('scripted-status-reject', [requestStatsForAllCandidates, answerFromEvidence({ shiftValue: 999 })]);
+    const result = await runScoutingWorkflow(depsFor(userA, model, { telemetry }), ctxOf(userA), requestFor('wf-status-reject'));
+
+    expect(result.status).toBe('abstained');
+    expect(result.businessOutcome).toBe('rejected');
+    const root = rootOf(exporter);
+    expect(root?.status.code).toBe(SpanStatusCode.OK);
+    expect(root?.attributes['workflow.business_outcome']).toBe('rejected');
+    await provider.shutdown();
+  }, 120_000);
+
+  it('captures payloads in full mode (tool arguments and results, model text) and still exports no secret', async () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    provider.register();
+    const tracer = provider.getTracer('workflow-full-capture-test');
+    const telemetry = { tracer, agentObserver: createOtelObserver({ tracer, captureMode: 'full' }) };
+    const model = new ScriptedModel('scripted-full-capture', [requestStatsForAllCandidates, answerFromEvidence()]);
+    const result = await runScoutingWorkflow(depsFor(userA, model, { telemetry }), ctxOf(userA), requestFor('wf-full-capture'));
+    expect(result.businessOutcome).toBe('completed');
+
+    const spans = exporter.getFinishedSpans();
+    const toolSpan = spans.find((span) => typeof span.attributes['anvia.tool.args'] === 'string');
+    expect(toolSpan, 'tool span with captured arguments').toBeDefined();
+    expect(String(toolSpan?.attributes['anvia.tool.args'])).toContain('playerId');
+    expect(spans.some((span) => typeof span.attributes['anvia.tool.result'] === 'string')).toBe(true);
+    const exported = JSON.stringify(spans.map((span) => ({ attributes: span.attributes, events: span.events })));
+    expect(exported).not.toMatch(/sk-[A-Za-z0-9]{8,}/);
+    await provider.shutdown();
+  }, 120_000);
+
+  it('marks a technical failure ERROR with its stable code, and never reports it as completed', async () => {
+    const { exporter, provider, telemetry } = tracedRun();
+    const model = new ScriptedModel('scripted-status-fail', [requestStatsForAllCandidates, notJson]);
+    const result = await runScoutingWorkflow(depsFor(userA, model, { telemetry }), ctxOf(userA), requestFor('wf-status-fail'));
+
+    expect(result.businessOutcome).toBe('failed');
+    expect(result.reasons.map((r) => r.code)).toContain('agent_output_invalid');
+    const root = rootOf(exporter);
+    expect(root?.status.code).toBe(SpanStatusCode.ERROR);
+    expect(root?.status.message).toBe('agent_output_invalid');
+    expect(root?.attributes['workflow.business_outcome']).toBe('failed');
+    await provider.shutdown();
+  }, 120_000);
+
+  it('records the failed output with a sanitized diagnosis and no output text in safe mode', async () => {
+    const { exporter, provider, telemetry } = tracedRun();
+    const model = new ScriptedModel('scripted-output-diag', [requestStatsForAllCandidates, notJson]);
+    const result = await runScoutingWorkflow(depsFor(userA, model, { telemetry }), ctxOf(userA), requestFor('wf-output-diag'));
+
+    expect(result.businessOutcome).toBe('failed');
+    const reason = result.reasons.find((r) => r.code === 'agent_output_invalid');
+    expect(reason?.message).toContain('finish=stop');
+    expect(reason?.message).toContain('tools=get_player_stats:ok=');
+    const outputSpan = exporter.getFinishedSpans().find((span) => span.name === 'scouting.agent_output');
+    expect(outputSpan?.status.code).toBe(SpanStatusCode.ERROR);
+    expect(outputSpan?.attributes['anvia.finish_reason']).toBe('stop');
+    expect(outputSpan?.attributes['anvia.usage.output_tokens']).toBeDefined();
+    expect(outputSpan?.attributes['scouting.model_output.preview']).toBeUndefined();
+    expect(JSON.stringify(outputSpan?.attributes)).not.toContain('here is my analysis');
+    await provider.shutdown();
+  }, 120_000);
+
+  it('captures a redacted output preview in full mode, never the credential text', async () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    provider.register();
+    const tracer = provider.getTracer('workflow-full-output-test');
+    const telemetry = {
+      tracer,
+      agentObserver: createOtelObserver({ tracer, captureMode: 'full' }),
+      captureMode: 'full' as const,
+      redact: (value: unknown) => redactForCapture(value, []),
+    };
+    const leaky: ScriptStep = () => [{ type: 'text', text: 'not json, key sk-abcdefgh12345678 inside' }];
+    const model = new ScriptedModel('scripted-output-full', [requestStatsForAllCandidates, leaky]);
+    const result = await runScoutingWorkflow(depsFor(userA, model, { telemetry }), ctxOf(userA), requestFor('wf-output-full'));
+
+    expect(result.businessOutcome).toBe('failed');
+    const outputSpan = exporter.getFinishedSpans().find((span) => span.name === 'scouting.agent_output');
+    const preview = String(outputSpan?.attributes['scouting.model_output.preview'] ?? '');
+    expect(preview).toContain('[REDACTED]');
+    expect(preview).not.toContain('sk-abcdefgh12345678');
+    await provider.shutdown();
+  }, 120_000);
 });

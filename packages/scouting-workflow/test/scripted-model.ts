@@ -89,6 +89,22 @@ export const requestStatsForAllCandidates: ScriptStep = (request) => {
   );
 };
 
+/** Same calls, with the short candidate reference (C<rank>) as playerId (Prompt 25D). */
+export const requestStatsByCandidateRef: ScriptStep = (request) => {
+  const prompt = readPrompt(request);
+  return prompt.candidates.map((c) =>
+    toolCall('get_player_stats', { playerId: `C${c.rank}`, snapshotId: prompt.snapshotId, metricKeys: prompt.metricKeys }),
+  );
+};
+
+/** One call with a playerId that is not a candidate of the run (Prompt 25D refusal test). */
+export function requestStatsForOutsider(playerId: string): ScriptStep {
+  return (request) => {
+    const prompt = readPrompt(request);
+    return [toolCall('get_player_stats', { playerId, snapshotId: prompt.snapshotId, metricKeys: prompt.metricKeys })];
+  };
+}
+
 export type AnswerOptions = {
   /** Alter every claimed value (creates a mismatch with the tool result). */
   shiftValue?: number;
@@ -106,7 +122,7 @@ export function answerFromEvidence(options: AnswerOptions = {}): ScriptStep {
     const candidates = prompt.candidates.flatMap((c) => {
       const reading = invocations
         .filter((i) => i.toolName === 'get_player_stats' && i.status === 'ok')
-        .filter((i) => (i.input as { playerId?: unknown }).playerId === c.playerId)
+        .filter((i) => [c.playerId, `C${c.rank}`].includes((i.input as { playerId?: unknown }).playerId as string))
         .map((i) => parsePlayerStatsResult(i.resultText))
         .find((r) => r !== undefined);
       const observed = (reading?.metrics ?? []).filter((m) => m.observed && m.value !== null && prompt.metricKeys.includes(m.key));
@@ -148,7 +164,7 @@ export function answerDiscoveryFromEvidence(options: DiscoveryAnswerOptions = {}
     const candidates = prompt.candidates.flatMap((c) => {
       const reading = invocations
         .filter((i) => i.toolName === 'get_player_stats' && i.status === 'ok')
-        .filter((i) => (i.input as { playerId?: unknown }).playerId === c.playerId)
+        .filter((i) => [c.playerId, `C${c.rank}`].includes((i.input as { playerId?: unknown }).playerId as string))
         .map((i) => parsePlayerStatsResult(i.resultText))
         .find((r) => r !== undefined);
       const observed = (reading?.metrics ?? []).filter((m) => m.observed && m.value !== null && prompt.metricKeys.includes(m.key));

@@ -4,6 +4,9 @@ export const LENS_OBSERVER = 'lens' as const;
 
 export type LensConnection = { baseUrl: string; publicKey: string; secretKey: string };
 
+/** Lens capture mode, the same setting the API reads from ANVIA_LENS_CAPTURE_MODE. Redaction stays on in both modes. */
+export type LensCaptureMode = 'safe' | 'full';
+
 /** Exact-value redaction for known secrets, on top of Lens's default patterns (sk-, bearer, JWT, email…). */
 function secretPatterns(secrets: readonly string[]) {
   return secrets
@@ -12,15 +15,19 @@ function secretPatterns(secrets: readonly string[]) {
 }
 
 /**
- * Lens client in safe capture mode (no prompt/response bodies) with redaction of inputs,
- * outputs, errors and metadata. `secrets` are redacted verbatim wherever they appear.
+ * Lens client with redaction of inputs, outputs, errors and metadata. `secrets` are redacted verbatim wherever they
+ * appear. `safe` (default) omits prompt, response and tool payloads; `full` captures them, after redaction.
  */
-export function createLensClient(connection: LensConnection, secrets: readonly string[] = []): LensClient {
+export function createLensClient(
+  connection: LensConnection,
+  secrets: readonly string[] = [],
+  captureMode: LensCaptureMode = 'safe',
+): LensClient {
   return new LensClient({
     ...connection,
     serviceName: 'wonderscout-anvia-compat-spike',
     environment: 'spike',
-    captureMode: 'safe',
+    captureMode,
     redactInputs: true,
     redactOutputs: true,
     redactErrors: true,

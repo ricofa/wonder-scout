@@ -9,7 +9,7 @@ import { createScoutingAgent } from '../agent.js';
 import { toSpikeError } from '../errors.js';
 import { withDemoMcp } from '../mcp/client.js';
 import { createChatModel, loadModelConfig } from '../model-config.js';
-import { createLensClient, lensObservability, type LensConnection } from '../observability.js';
+import { createLensClient, lensObservability, type LensCaptureMode, type LensConnection } from '../observability.js';
 import { createScoutingPipeline } from '../pipeline.js';
 import type { ScoutingRequestInput } from '../schemas.js';
 
@@ -35,7 +35,14 @@ const LensEnvSchema = z.object({
   ANVIA_LENS_BASE_URL: z.url(),
   ANVIA_LENS_PUBLIC_KEY: z.string().min(1),
   ANVIA_LENS_SECRET_KEY: z.string().min(1),
+  ANVIA_LENS_CAPTURE_MODE: z.enum(['safe', 'full']).default('safe'),
 });
+
+function loadLensCaptureMode(source: Record<string, string | undefined> = process.env): LensCaptureMode {
+  const parsed = LensEnvSchema.pick({ ANVIA_LENS_CAPTURE_MODE: true }).safeParse(source);
+  if (!parsed.success) throw new Error('ANVIA_LENS_CAPTURE_MODE must be "safe" or "full"');
+  return parsed.data.ANVIA_LENS_CAPTURE_MODE;
+}
 
 function loadLensConnection(source: Record<string, string | undefined> = process.env): LensConnection {
   const parsed = LensEnvSchema.safeParse(source);
@@ -53,7 +60,11 @@ function loadLensConnection(source: Record<string, string | undefined> = process
 const config = loadModelConfig();
 const connection = loadLensConnection();
 const FAILURE_KEY = 'invalid-key-lens-real-run';
-const lens = createLensClient(connection, [config.apiKey, connection.secretKey, connection.publicKey, FAILURE_KEY]);
+const lens = createLensClient(
+  connection,
+  [config.apiKey, connection.secretKey, connection.publicKey, FAILURE_KEY],
+  loadLensCaptureMode(),
+);
 const obs = lensObservability(lens);
 
 async function runPipeline(apiKey: string) {

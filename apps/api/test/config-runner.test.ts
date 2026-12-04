@@ -56,6 +56,13 @@ describe('API configuration', () => {
   it('builds no Lens exporter when Lens is not configured', () => {
     expect(telemetryFromConfig(undefined)).toBeUndefined();
   });
+
+  it('defaults Lens capture to safe and accepts only safe or full', () => {
+    const lens = { ...BASE_ENV, ANVIA_LENS_BASE_URL: 'https://lens.example.test', ANVIA_LENS_PUBLIC_KEY: 'pk', ANVIA_LENS_SECRET_KEY: 'sk' };
+    expect(loadConfig(lens).lens?.captureMode).toBe('safe');
+    expect(loadConfig({ ...lens, ANVIA_LENS_CAPTURE_MODE: 'full' }).lens?.captureMode).toBe('full');
+    expect(() => loadConfig({ ...lens, ANVIA_LENS_CAPTURE_MODE: 'verbose' })).toThrow(/must be "safe" or "full"/);
+  });
 });
 
 describe('deep scout configuration', () => {

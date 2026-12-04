@@ -40,11 +40,22 @@ export type DobRecord =
  * and is carried into abstention detail and the input fingerprint.
  * `source` must match the player's minutes source (no cross-source arithmetic).
  */
+/**
+ * Provider season total built from match rows (Prompt 25B). `sourceRecordId` on the owning value is the anchor; this
+ * carries every contributing record, sorted, and proves the citation is complete.
+ */
+export interface AggregateEvidence {
+  readonly sourceRecordIds: readonly string[];
+  readonly matchRowCount: number;
+  readonly aggregationPolicy: string | null;
+}
+
 export interface MetricInput {
   value: number | null;
   source: SourceId;
   sourceRecordId: string | null;
   nullReason?: string | null;
+  aggregate?: AggregateEvidence | undefined;
 }
 
 export interface PlayerRecord {
@@ -55,7 +66,7 @@ export interface PlayerRecord {
   /** Modal position label, e.g. AMC. A position label is not a tactical role. */
   position: string;
   source: SourceId;
-  minutes: { value: number | null; sourceRecordId: string };
+  minutes: { value: number | null; sourceRecordId: string; aggregate?: AggregateEvidence | undefined };
   dob: DobRecord;
   metrics: Readonly<Record<string, MetricInput>>;
 }

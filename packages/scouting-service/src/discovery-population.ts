@@ -1,7 +1,12 @@
 import { ENGINE_PROVENANCE, PROVIDER_PROVENANCE, type DiscoveryPlayer, type PlayerDataProvenance } from '@wonderscout/scouting-engine';
 import type { Db } from '@wonderscout/db';
-import { listExternalIdsForPlayers, listSourceRecords } from '@wonderscout/db';
-import { MINUTES_METRIC_KEY, PROVIDER_MATCH_FILES, SYNTHETIC_NAMESPACE } from './constants.js';
+import { MINUTES_METRIC_KEY, SYNTHETIC_NAMESPACE } from './constants.js';
+import {
+  loadProviderAggregateSources,
+  ownedMatchRows,
+  type ExternalIdRef,
+  type MatchRowRef,
+} from './aggregate-provenance.js';
 import { ScoutingServiceError } from './errors.js';
 import { loadSnapshotInputs } from './loader.js';
 import { dobFor, indexSnapshot, type ObservationInput, type SnapshotInputs } from './mapping.js';
@@ -28,17 +33,7 @@ export interface DiscoveryPopulationPlayer extends DiscoveryPlayer {
   minutesEvidence: MinutesEvidence;
 }
 
-export interface MatchRowRef {
-  id: string;
-  sourceFile: string;
-  sourceRowKey: string;
-}
-
-export interface ExternalIdRef {
-  playerId: string;
-  externalId: string;
-  sourceNamespace: string;
-}
+export type { ExternalIdRef, MatchRowRef } from './aggregate-provenance.js';
 
 function fail(message: string): never {
   throw new ScoutingServiceError('snapshot_inconsistent', message);
@@ -122,15 +117,6 @@ export function buildDiscoveryPopulation(
   return out;
 }
 
-function ownedMatchRows(playerId: string, matchRows: readonly MatchRowRef[], externalIds: readonly ExternalIdRef[], namespace: string | undefined): string[] {
-  const keys = externalIds.filter((e) => e.playerId === playerId && e.sourceNamespace === namespace).map((e) => `${e.externalId}:`);
-  if (keys.length === 0) return [];
-  return matchRows
-    .filter((r) => (PROVIDER_MATCH_FILES as readonly string[]).includes(r.sourceFile) && keys.some((k) => r.sourceRowKey.startsWith(k)))
-    .map((r) => r.id)
-    .sort();
-}
-
 /** Loads a snapshot through the capability gate and builds its discovery population. */
 export async function loadDiscoveryPopulation(db: Db, snapshotId: string, capability: string) {
   const validated = await loadValidatedSnapshot(db, snapshotId, capability);
@@ -139,10 +125,9 @@ export async function loadDiscoveryPopulation(db: Db, snapshotId: string, capabi
   let matchRows: MatchRowRef[] = [];
   let externalIds: ExternalIdRef[] = [];
   if (dataProvenance === PROVIDER_PROVENANCE) {
-    const playerIds = inputs.statRows.map((r) => r.playerId);
-    const files = await Promise.all(PROVIDER_MATCH_FILES.map((f) => listSourceRecords(db, { snapshotId, sourceFile: f })));
-    matchRows = files.flat().map((r) => ({ id: r.id, sourceFile: r.sourceFile, sourceRowKey: r.sourceRowKey }));
-    externalIds = await listExternalIdsForPlayers(db, { seasonId: validated.snapshot.seasonId, playerIds });
+    const sources = await loadProviderAggregateSources(db, snapshotId, validated.snapshot.seasonId, inputs.statRows.map((r) => r.playerId));
+    matchRows = [...sources.matchRows];
+    externalIds = [...sources.externalIds];
   }
   const players = buildDiscoveryPopulation(inputs, dataProvenance, matchRows, externalIds);
   return { ...validated, inputs, players, dataProvenance };
