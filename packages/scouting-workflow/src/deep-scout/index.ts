@@ -1,0 +1,10 @@
+export { createDeepScout, MAX_SOURCES, DEFAULT_DEEP_SCOUT_TIMEOUT_MS, type DeepScout, type DeepScoutDeps, type DeepScoutInput, type SearchConnection, type SearchConnector } from './service.js';
+export { createCreditGuard, type CreditGuard } from './budget.js';
+export { GATE_B_APPROVED, eligibilityRefusal, type DeepScoutRefusal } from './gates.js';
+export { createTavilySearchClient, parseTavilyResults, SearchToolError, TAVILY_SEARCH_TOOL, type SearchHit, type WebSearchClient } from './search.js';
+export { createTavilyMcpConnector, TAVILY_MCP_URL } from './connector.js';
+export { buildSearchPlan, cleanTerm, SEARCHES_PER_REQUEST } from './queries.js';
+export { validateObservations, MIN_WORD_SUPPORT, type CitableSource, type ObservationRejection } from './validate.js';
+export { looksLikeInstruction, isCitableUrl } from './untrusted.js';
+export { identityOf, normalizeForMatch } from './identity.js';
+export { createDeepScoutAgent, buildDeepScoutPrompt, DEEP_SCOUT_INSTRUCTIONS, DEEP_SCOUT_AGENT_ID, DeepScoutDraftSchema, type DeepScoutDraft, type DeepScoutPlayer } from './agent.js';

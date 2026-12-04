@@ -4,9 +4,14 @@ import type { CompletionModel } from '@anvia/core';
 import { OpenAIClient } from '@anvia/openai';
 import type { Db } from '@wonderscout/db';
 import type { ScoutingContext } from '@wonderscout/scouting-service';
+import type { DeepScoutResult } from '@wonderscout/shared';
 import {
+  createCreditGuard,
+  createDeepScout,
   createLensTelemetry,
   createStdioMcpConnector,
+  createTavilyMcpConnector,
+  type DeepScoutInput,
   runScoutingWorkflow,
   WorkflowError,
   type LensTelemetry,
@@ -14,7 +19,7 @@ import {
   type WorkflowResult,
 } from '@wonderscout/scouting-workflow';
 import { KNOWLEDGE_BASE_VERSION, type MethodologyRetriever } from '@wonderscout/rag';
-import type { LensConfig } from './config.js';
+import type { DeepScoutSettings, LensConfig } from './config.js';
 
 // The stdio server sits beside the package's main entry. Resolving through the workspace package name keeps this valid
 // from src/, dist/ and the compiled harness, regardless of where the API folder lives in the repository.
@@ -116,4 +121,36 @@ export function createConfiguredRunner(
     methodology,
     ...(telemetry === undefined ? {} : { telemetry }),
   });
+}
+
+export type DeepScoutRunner = (input: DeepScoutInput) => Promise<DeepScoutResult>;
+
+/**
+ * Optional web research from settings. Returns undefined when the feature is off or no model is configured, so the
+ * endpoint answers 503 instead of starting a search it cannot finish.
+ */
+export function createConfiguredDeepScout(
+  agent: AgentConfig,
+  settings: DeepScoutSettings | undefined,
+  telemetry?: LensTelemetry,
+): DeepScoutRunner | undefined {
+  const { openaiApiKey, openaiBaseUrl, openaiModelId } = agent;
+  if (settings === undefined || openaiApiKey === undefined || openaiBaseUrl === undefined || openaiModelId === undefined) {
+    return undefined;
+  }
+  const model = new OpenAIClient({ apiKey: openaiApiKey, baseUrl: openaiBaseUrl }).completionModel({
+    modelId: openaiModelId,
+    api: 'chat',
+  });
+  const scout = createDeepScout({
+    model,
+    connectSearch: createTavilyMcpConnector({
+      apiKey: settings.tavilyApiKey,
+      ...(settings.mcpUrl === undefined ? {} : { url: settings.mcpUrl }),
+    }),
+    creditGuard: createCreditGuard({ dailyLimit: settings.dailyCreditLimit }),
+    timeoutMs: settings.timeoutMs,
+    ...(telemetry === undefined ? {} : { telemetry }),
+  });
+  return (input) => scout.run(input);
 }

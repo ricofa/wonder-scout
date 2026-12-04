@@ -5,7 +5,7 @@ import { createApp } from './app.js';
 import { createAuth } from './auth.js';
 import { parseTrustedProxies } from './client-ip.js';
 import { loadConfig } from './config.js';
-import { createConfiguredRunner, telemetryFromConfig } from './runner.js';
+import { createConfiguredDeepScout, createConfiguredRunner, telemetryFromConfig } from './runner.js';
 
 function log(event: string, fields: Record<string, unknown> = {}): void {
   console.error(JSON.stringify({ event, ...fields }));
@@ -36,6 +36,7 @@ async function main(): Promise<void> {
     trustedOrigins: config.auth.trustedOrigins,
     trustedProxies,
     runner: createConfiguredRunner(handle.db, config.databaseUrl, config.agent, methodology.retriever, telemetry),
+    deepScout: createConfiguredDeepScout(config.agent, config.deepScout, telemetry),
     log: (entry) => log('request_error', { ...entry }),
   });
 
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
     activeMethodologyChunks: expectedChunks,
     agentConfigured: config.agent.openaiApiKey !== undefined,
     lensEnabled: telemetry !== undefined,
+    deepScoutEnabled: config.deepScout !== undefined,
     trustedProxies: trustedProxies.size,
     production: config.auth.production,
   });

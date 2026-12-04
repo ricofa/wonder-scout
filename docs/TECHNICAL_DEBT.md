@@ -351,6 +351,30 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Consequences:** Provenance can name an earlier review than the one the latest import relied on. No activation or scoring path reads it.
 - **Acceptance criteria:** Record each permission review on the snapshot lineage, or require an identical review on re-import.
 
+## TD-33 Deep Scout credit guard is in memory and per process
+
+- **Priority:** P2
+- **Status:** Open (Prompt 23G, 2026-12-04)
+- **Context:** `createCreditGuard` in `packages/scouting-workflow/src/deep-scout/budget.ts` counts Tavily searches in process memory and resets at UTC midnight. A restart resets the count to zero. Each API instance has its own counter.
+- **Consequences:** A restart or a second instance can exceed `DEEP_SCOUT_DAILY_CREDIT_LIMIT` for the day. Tavily billing is the only hard cap until this is fixed.
+- **Acceptance criteria:** Store the daily count in Postgres (or another shared store) with an atomic reserve before each search, and test that two instances and a restart share one count.
+
+## TD-34 Deep Scout identity and claim checks are heuristics
+
+- **Priority:** P2
+- **Status:** Open (Prompt 23G, 2026-12-04)
+- **Context:** Identity needs the full name and, when known, the team in one sentence. Claim validation requires whole-token numbers from a cited source and at least 60% of longer words in the cited sources (prefix match). Neither check is semantic. Live search results are not yet evaluated against a labelled set.
+- **Consequences:** Common names, paraphrases and wrong-player pages can still pass. Some true observations are dropped. Results carry a limitation saying identity is matched on name and team only.
+- **Acceptance criteria:** A labelled evaluation set of live-shaped results with precision and recall reported, and a decision on whether an LLM or human check is needed before any real-player use. Real-player use stays blocked by Gate B.
+
+## TD-35 Deep Scout live contract verified on one neutral search only
+
+- **Priority:** P3
+- **Status:** Open (Prompt 23G, 2026-12-04)
+- **Context:** Live check on 2026-12-04: endpoint `https://mcp.tavily.com/mcp/` with `Authorization: Bearer`, tool `tavily_search`, arguments `query`, `search_depth`, `max_results`, `include_raw_content`. `include_answer` is rejected by the server. One basic search returned JSON with a `results` array. The remote input schema is not exposed by `@anvia/mcp` 1.2.7, so arguments are confirmed only by server acceptance. `published_date` presence is not confirmed.
+- **Consequences:** A future Tavily API change could break parsing or argument validation silently, and the parser has seen one response.
+- **Acceptance criteria:** Re-check `tools/list` and one search before each release that changes the connector. Keep a sanitised response fixture in the tests.
+
 ## Evidence log
 
 | Date | Item | Evidence |

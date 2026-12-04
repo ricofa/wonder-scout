@@ -29,6 +29,17 @@ export interface ApiConfig {
   qdrant: QdrantConfig;
   /** Optional. When absent, scouting runs are not traced to Lens; when partly set, startup fails. */
   lens: LensConfig | undefined;
+  /** Optional web research. Undefined unless DEEP_SCOUT_ENABLED=true; the endpoint then answers 503. */
+  deepScout: DeepScoutSettings | undefined;
+}
+
+export interface DeepScoutSettings {
+  tavilyApiKey: string;
+  /** Optional MCP endpoint override (TAVILY_MCP_URL). Undefined means the documented default endpoint. Always https. */
+  mcpUrl: string | undefined;
+  timeoutMs: number;
+  /** In-memory, per process, reset at UTC midnight. */
+  dailyCreditLimit: number;
 }
 
 function intSetting(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -73,6 +84,33 @@ function lensFrom(env: NodeJS.ProcessEnv): LensConfig | undefined {
   };
 }
 
+function tavilyMcpUrl(env: NodeJS.ProcessEnv): string | undefined {
+  const raw = optional(env, 'TAVILY_MCP_URL');
+  if (raw === undefined) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('TAVILY_MCP_URL must be a valid URL');
+  }
+  if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') {
+    throw new Error('TAVILY_MCP_URL must be an https URL without credentials');
+  }
+  return parsed.toString();
+}
+
+function deepScoutFrom(env: NodeJS.ProcessEnv): DeepScoutSettings | undefined {
+  const enabled = optional(env, 'DEEP_SCOUT_ENABLED');
+  if (enabled === undefined || enabled === 'false') return undefined;
+  if (enabled !== 'true') throw new Error('DEEP_SCOUT_ENABLED must be true or false');
+  return {
+    tavilyApiKey: required(env, 'TAVILY_API_KEY'),
+    mcpUrl: tavilyMcpUrl(env),
+    timeoutMs: intSetting(env, 'DEEP_SCOUT_TIMEOUT_MS', 30_000),
+    dailyCreditLimit: intSetting(env, 'DEEP_SCOUT_DAILY_CREDIT_LIMIT', 100),
+  };
+}
+
 /**
  * Reads API settings from the environment. Secrets are never logged. Validation of the auth secret and origins happens in
  * `createAuth`, and trusted-proxy entries are validated when the app is built, so a bad configuration stops the process
@@ -104,5 +142,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       collection: METHODOLOGY_COLLECTION,
     },
     lens: lensFrom(env),
+    deepScout: deepScoutFrom(env),
   };
 }
