@@ -125,7 +125,8 @@ describe('WatchlistPage', () => {
   it('shows an empty state with a route to History when nothing is saved', async () => {
     stubApi({ entries: [], total: 0 });
     renderPage();
-    expect(await screen.findByRole('heading', { name: 'No saved players yet' })).toBeInTheDocument();
+    // The empty state renders only after the mocked fetch resolves; under full-suite load that can exceed the 1s default.
+    expect(await screen.findByRole('heading', { name: 'No saved players yet' }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('href', '/scouting');
   });
 

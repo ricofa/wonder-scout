@@ -12,6 +12,7 @@ import {
   getRunForPrincipal,
   getScoutingCatalog,
   getPlayerDossierForPrincipal,
+  listSyntheticActiveSnapshots,
   getRunStatusForPrincipal,
   isUuid,
   listRunsForPrincipal,
@@ -25,7 +26,7 @@ import { WorkflowRequestSchema } from '@wonderscout/scouting-workflow';
 import type { Auth } from './auth.js';
 import { CLIENT_IP_HEADER, parseTrustedProxies, resolveClientIp, type TrustedProxies } from './client-ip.js';
 import { ApiError, toApiError } from './errors.js';
-import type { ScoutingRunner } from './runner.js';
+import type { DeepScoutRunner, ScoutingRunner } from './runner.js';
 
 export interface LogEntry {
   requestId: string;
@@ -40,6 +41,8 @@ export interface AppOptions {
   db: Db;
   auth: Auth;
   runner: ScoutingRunner;
+  /** Optional web research. Absent means the endpoint answers 503 `deep_scout_disabled`. */
+  deepScout?: DeepScoutRunner | undefined;
   /** Exact origins allowed for CORS and for state-changing requests. Same list as Better Auth `trustedOrigins`. */
   trustedOrigins: readonly string[];
   log?: (entry: LogEntry) => void;
@@ -273,6 +276,32 @@ export function createApp(options: AppOptions) {
     const runId = requireUuid(c.req.param('runId'));
     const playerId = requireUuid(c.req.param('playerId'));
     return ok(c, await getPlayerDossierForPrincipal(db, principalOf(c), runId, playerId));
+  });
+
+  // Optional, on-demand web research for one candidate. Read-only with respect to the run: it never changes the stored
+  // assessment, the tactical fit score, the ranking or the statistical evidence. Synthetic players and real players are
+  // refused in the service, before any search.
+  app.post('/api/scouting/runs/:runId/players/:playerId/deep-scout', requireSession, async (c) => {
+    const runId = requireUuid(c.req.param('runId'));
+    const playerId = requireUuid(c.req.param('playerId'));
+    if (options.deepScout === undefined) {
+      throw new ApiError(503, 'deep_scout_disabled', 'web research is not enabled on this server');
+    }
+    const ctx = principalOf(c);
+    const dossier = await getPlayerDossierForPrincipal(db, ctx, runId, playerId);
+    const syntheticSnapshotIds = new Set((await listSyntheticActiveSnapshots(db)).map((s) => s.id));
+    const result = await options.deepScout({
+      runId,
+      player: {
+        playerId,
+        isSynthetic: syntheticSnapshotIds.has(dossier.run.snapshotId),
+        displayName: dossier.candidate.displayName,
+        teamName: dossier.candidate.teamName,
+        position: dossier.candidate.position,
+        season: dossier.run.season,
+      },
+    });
+    return ok(c, result);
   });
 
   app.get('/api/scouting/runs/:runId/assessment', requireSession, async (c) => {

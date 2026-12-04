@@ -41,3 +41,4 @@ export {
 export { extractToolInvocations, parsePlayerStatsResult, type ToolInvocation } from './tool-evidence.js';
 export { validateAgentAssessment, type EngineCandidate, type MethodologySource, type ValidationResult } from './validate.js';
 export { createLensTelemetry, traced, type LensTelemetry, type LensTelemetryOptions, type WorkflowTelemetry } from './telemetry.js';
+export * from './deep-scout/index.js';

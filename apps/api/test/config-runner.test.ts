@@ -58,6 +58,26 @@ describe('API configuration', () => {
   });
 });
 
+describe('deep scout configuration', () => {
+  const ON = { ...BASE_ENV, DEEP_SCOUT_ENABLED: 'true', TAVILY_API_KEY: 'tvly-test-key-not-real' };
+
+  it('is off by default and when DEEP_SCOUT_ENABLED=false', () => {
+    expect(loadConfig(BASE_ENV).deepScout).toBeUndefined();
+    expect(loadConfig({ ...ON, DEEP_SCOUT_ENABLED: 'false' }).deepScout).toBeUndefined();
+  });
+
+  it('uses the default endpoint (undefined override) when TAVILY_MCP_URL is unset', () => {
+    expect(loadConfig(ON).deepScout?.mcpUrl).toBeUndefined();
+  });
+
+  it('accepts an https override and rejects http, credentials and malformed URLs', () => {
+    expect(loadConfig({ ...ON, TAVILY_MCP_URL: 'https://mcp.example.test/mcp/' }).deepScout?.mcpUrl).toBe('https://mcp.example.test/mcp/');
+    expect(() => loadConfig({ ...ON, TAVILY_MCP_URL: 'http://mcp.example.test/mcp/' })).toThrow(/must be an https URL/);
+    expect(() => loadConfig({ ...ON, TAVILY_MCP_URL: 'https://user:pw@mcp.example.test/' })).toThrow(/without credentials/);
+    expect(() => loadConfig({ ...ON, TAVILY_MCP_URL: 'not a url' })).toThrow(/valid URL/);
+  });
+});
+
 describe('production scouting runner wiring', () => {
   const db = createDb(DATABASE_URL).db;
   const methodology = new LexicalMethodologyRetriever(loadKnowledgeBase().chunks);

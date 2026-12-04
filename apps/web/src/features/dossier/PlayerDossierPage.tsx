@@ -10,6 +10,7 @@ import { BASIS_LABEL } from '../compare/compare-model';
 import { formatDate, formatMeasure, formatSeasonCode } from '../scouting/labels';
 import { humanizeMetricKey } from '../scouting/metric-label';
 import { WatchlistSaveButton } from '../watchlist/WatchlistSaveButton';
+import { DeepScoutPanel } from './DeepScoutPanel';
 
 /**
  * Player dossier for one candidate of one run. Everything shown is stored: engine evidence from the dossier, and the
@@ -124,6 +125,8 @@ function DossierBody({
       <Section id="dossier-assessment" title="AI assessment for this player" description="Interpretation written from the measured facts above. Labelled as AI content.">
         <PlayerAssessment status={status} playerId={c.playerId} />
       </Section>
+
+      <DeepScoutPanel runId={dossier.run.runId} playerId={c.playerId} />
 
       <Section id="dossier-history" title="Historical seasons" description="Stored values per season. Each row stands alone; no trend is drawn.">
         {dossier.historicalSeasons.length === 0 ? (

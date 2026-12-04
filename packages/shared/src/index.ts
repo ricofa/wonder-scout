@@ -71,3 +71,13 @@ export {
   type WatchlistEntry,
   type WatchlistPage,
 } from './watchlist.js';
+export {
+  DEEP_SCOUT_REFUSALS,
+  DEEP_SCOUT_STATUSES,
+  DeepScoutObservationSchema,
+  DeepScoutResultSchema,
+  DeepScoutSourceSchema,
+  type DeepScoutObservation,
+  type DeepScoutResult,
+  type DeepScoutSource,
+} from './deep-scout.js';

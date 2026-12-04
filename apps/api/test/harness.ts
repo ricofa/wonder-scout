@@ -6,7 +6,7 @@ import { LexicalMethodologyRetriever, loadKnowledgeBase } from '@wonderscout/rag
 import { createApp } from '../src/app.js';
 import { createAuth, type Auth } from '../src/auth.js';
 import { parseTrustedProxies } from '../src/client-ip.js';
-import { createScoutingRunner, type ScoutingRunner } from '../src/runner.js';
+import { createScoutingRunner, type DeepScoutRunner, type ScoutingRunner } from '../src/runner.js';
 import { openDb, testDatabaseUrl } from './helpers.js';
 import { ScriptedModel, answerFromEvidence, requestStatsForAllCandidates, type ScriptStep } from './scripted-model.js';
 
@@ -24,6 +24,8 @@ export interface HarnessOptions {
   databaseUrl?: string;
   /** Players per position in the synthetic snapshot. Default 40 (enough peers for every role). */
   playersPerPosition?: number;
+  /** Web research handler. Absent by default, so the endpoint answers 503 as in a server without the feature. */
+  deepScout?: DeepScoutRunner;
 }
 
 export interface Harness {
@@ -74,6 +76,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     auth,
     trustedOrigins: [ORIGIN],
     runner,
+    ...(options.deepScout === undefined ? {} : { deepScout: options.deepScout }),
     trustedProxies: parseTrustedProxies(options.trustedProxies ?? []),
     peerAddress: (c) => c.req.header('x-test-peer') ?? '127.0.0.1',
   });

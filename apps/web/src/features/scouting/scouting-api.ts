@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   CandidateViewSchema,
   CatalogResponseSchema,
+  DeepScoutResultSchema,
   RunStatusSchema,
   RunSummarySchema,
   PlayerDossierSchema,
@@ -9,6 +10,7 @@ import {
   type CandidateView,
   type PlayerDossier,
   type CatalogResponse,
+  type DeepScoutResult,
   type RunStatus,
   type RunSummary,
   type ScoutingRequest,
@@ -59,6 +61,15 @@ export async function fetchRunCandidates(runId: string): Promise<CandidateView[]
 export async function fetchPlayerDossier(runId: string, playerId: string): Promise<PlayerDossier> {
   const raw = await apiRequest<unknown>(`/api/scouting/runs/${runId}/players/${playerId}`, { retries: 1 });
   return parseContract(PlayerDossierSchema, raw);
+}
+
+/**
+ * On-demand web research for one candidate. Never automatic: the dossier panel calls it only on an explicit click.
+ * It reads the web and returns cited notes; it does not change the stored assessment, fit score or ranking.
+ */
+export async function requestDeepScout(runId: string, playerId: string): Promise<DeepScoutResult> {
+  const raw = await apiRequest<unknown>(`/api/scouting/runs/${runId}/players/${playerId}/deep-scout`, { method: 'POST' });
+  return parseContract(DeepScoutResultSchema, raw);
 }
 
 /**
