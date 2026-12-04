@@ -107,12 +107,20 @@ const EvidenceOutput = z.object({
   dobEvidenceRef: z.string().nullable(),
 });
 
+/** Provider season total: every contributing match row, so the citation is complete and traceable (25B). */
+const AggregateOutput = z.object({
+  sourceRecordIds: z.array(z.uuid()),
+  matchRowCount: z.number().int().nonnegative(),
+  aggregationPolicy: z.string().nullable(),
+});
+
 const MetricReadingOutput = z.object({
   key: z.string(),
   observed: z.boolean(),
   value: z.number().nullable(),
   nullReason: z.string().nullable(),
   sourceRecordId: z.uuid().nullable(),
+  aggregate: AggregateOutput.optional(),
 });
 
 const MetricDefinitionOutput = z.object({
@@ -148,7 +156,7 @@ export const GetPlayerProfileOutput = SnapshotOutput.extend({
     playerId: z.uuid(),
     displayName: z.string(),
     position: z.string(),
-    minutes: z.object({ value: z.number().nullable(), sourceRecordId: z.uuid() }),
+    minutes: z.object({ value: z.number().nullable(), sourceRecordId: z.uuid(), aggregate: AggregateOutput.optional() }),
     dob: z.object({
       status: z.string(),
       isoDate: z.string().nullable(),
@@ -327,6 +335,7 @@ function readMetric(loaded: LoadedSnapshot, player: PlayerRecord, key: string) {
         value: player.minutes.value,
         nullReason: observed ? null : 'not_recorded',
         sourceRecordId: player.minutes.sourceRecordId,
+        ...(player.minutes.aggregate === undefined ? {} : { aggregate: player.minutes.aggregate }),
       },
     };
   }
@@ -345,6 +354,7 @@ function readMetric(loaded: LoadedSnapshot, player: PlayerRecord, key: string) {
       value: metric.value,
       nullReason: observed ? null : (metric.nullReason ?? 'not_recorded'),
       sourceRecordId: metric.sourceRecordId,
+      ...(metric.aggregate === undefined ? {} : { aggregate: metric.aggregate }),
     },
   };
 }
@@ -395,7 +405,11 @@ export async function getPlayerProfile(deps: ToolDeps, args: GetPlayerProfileArg
       playerId: player.playerId,
       displayName: names.get(player.playerId) ?? '',
       position: player.position,
-      minutes: { value: player.minutes.value, sourceRecordId: player.minutes.sourceRecordId },
+      minutes: {
+        value: player.minutes.value,
+        sourceRecordId: player.minutes.sourceRecordId,
+        ...(player.minutes.aggregate === undefined ? {} : { aggregate: player.minutes.aggregate }),
+      },
       // A date is shown only when it is verified. Unverified source values never leave as dates.
       dob: {
         status: player.dob.status,

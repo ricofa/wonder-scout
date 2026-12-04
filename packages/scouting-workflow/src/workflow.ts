@@ -51,6 +51,7 @@ import {
   runAgentWithLimits,
   type ToolCallRecord,
 } from './runtime.js';
+import { describeStructuredFailure, recordModelTurns, turnAttributes, type ModelTurn } from './output-diagnostics.js';
 import { extractToolInvocations } from './tool-evidence.js';
 import {
   validateAgentAssessment,
@@ -116,6 +117,12 @@ export type WorkflowResult = {
    * was invoked by it; the caller retries with the same key.
    */
   status: 'validated' | 'abstained' | 'in_progress';
+  /**
+   * Business outcome, recorded on the workflow span apart from the public status: `completed` (validated), `abstained`
+   * (expected: no usable evidence, or an abstention rule), `rejected` (the evidence validator refused the Agent output),
+   * `failed` (technical: the Agent produced no final response), or `in_progress`.
+   */
+  businessOutcome: 'completed' | 'abstained' | 'rejected' | 'failed' | 'in_progress';
   /** True when a stored assessment was returned instead of running the Agent again. */
   replayed: boolean;
   assessment: VerifiedAssessment | null;
@@ -175,12 +182,19 @@ async function withWorkflowSpan(
       const result = await run({ traceId, spanId });
       span.setAttributes({
         'workflow.status': result.status,
+        'workflow.business_outcome': result.businessOutcome,
         'workflow.replayed': result.replayed,
         'workflow.reason_codes': result.reasons.map((r) => r.code),
         'run.id': result.runId,
       });
       if (result.engineOutcome !== null) span.setAttribute('workflow.engine_outcome', result.engineOutcome);
       if (result.attemptNumber !== null) span.setAttribute('workflow.attempt_number', result.attemptNumber);
+      // ERROR only for a technical failure. Expected abstentions, validator refusals and in-progress conflicts are OK.
+      if (result.businessOutcome === 'failed') {
+        span.setStatus({ code: SpanStatusCode.ERROR, message: result.reasons[0]?.code ?? 'agent_failed' });
+      } else {
+        span.setStatus({ code: SpanStatusCode.OK });
+      }
       return { ...result, traceId };
     } catch (error) {
       // Only the stable code is recorded, never the message, so no request or model text reaches the trace.
@@ -599,7 +613,11 @@ async function assessWithAgent(
   const connection = await connectMcp(deps.connectMcp, step.signal);
   try {
     const telemetry = deps.telemetry;
-    const agent = createScoutingWorkflowAgent(deps.model, {
+    // Every model turn is recorded before the Agent validates it, so a failed output keeps its finish reason and usage.
+    const recorder = recordModelTurns(deps.model);
+    const candidateIds = new Set(step.engineCandidates.map((c) => c.playerId));
+    const diagnosis: FailureDiagnosis = { recorder, candidateIds, telemetry };
+    const agent = createScoutingWorkflowAgent(recorder.model, {
       mcpServers: connection.servers,
       ...(deps.maxTokens === undefined ? {} : { maxTokens: deps.maxTokens }),
       ...(deps.maxTurns === undefined ? {} : { maxTurns: deps.maxTurns }),
@@ -623,7 +641,7 @@ async function assessWithAgent(
       );
     } catch (error) {
       // Awaited so a rejection is observed inside this try, before the finally closes the MCP connection.
-      return await handleAgentFailure(writer, persisted, deps.model.modelId, step.knowledgeBaseVersion, step.signal, error);
+      return await handleAgentFailure(writer, persisted, deps.model.modelId, step.knowledgeBaseVersion, step.signal, error, diagnosis);
     }
 
     const outcome = run.outcome as {
@@ -633,14 +651,16 @@ async function assessWithAgent(
       finishReason?: string;
       providerFinishReason?: string;
     };
-    // Recorded for diagnosis only: a finish reason of "length" means the output token budget was reached. No prompt or
-    // output text is recorded here.
+    // Recorded for diagnosis only: a finish reason of "length" means the output token budget was reached. Output text
+    // is recorded only in full capture mode, and only after redaction (see outputPreviewAttributes).
     await traced(
       deps,
       'scouting.agent_finish',
       {
         'anvia.finish_reason': outcome.finishReason ?? 'unknown',
         'anvia.provider_finish_reason': outcome.providerFinishReason ?? 'unknown',
+        ...turnAttributes(recorder.last(), candidateIds),
+        ...outputPreviewAttributes(recorder.last(), telemetry),
       },
       async () => undefined,
     );
@@ -671,6 +691,7 @@ async function assessWithAgent(
         toolCallCount,
         methodologyKbVersion: step.knowledgeBaseVersion,
         reasons: validation.reasons,
+        refusedByValidation: true,
       });
     }
     if (validation.assessment.verdict === 'insufficient_evidence') {
@@ -748,6 +769,53 @@ function failureCode(error: unknown): string {
  * output) are stored, so they are never silently retried into a different answer. Timeouts, cancellations, and
  * transport errors throw; the attempt is released, so the caller can retry at once.
  */
+/** What the workflow knows about a run's model turns, used to describe a failure without any player id or output text. */
+type FailureDiagnosis = {
+  recorder: ReturnType<typeof recordModelTurns>;
+  candidateIds: ReadonlySet<string>;
+  telemetry: WorkflowTelemetry | undefined;
+};
+
+/**
+ * Span attributes for the output preview. Only in full capture mode, and only after the telemetry redaction. Safe mode
+ * records lengths, finish reasons and usage, never text.
+ */
+function outputPreviewAttributes(turn: ModelTurn | undefined, telemetry: WorkflowTelemetry | undefined): Record<string, string> {
+  if (turn === undefined || telemetry?.captureMode !== 'full' || telemetry.redact === undefined) return {};
+  const preview = turn.outputText.slice(0, OUTPUT_PREVIEW_CHARS);
+  return { 'scouting.model_output.preview': String(telemetry.redact(preview)) };
+}
+
+const OUTPUT_PREVIEW_CHARS = 2000;
+
+/**
+ * Records the failed model output as a child span of the workflow span. The span is ERROR, because the output was a
+ * technical failure. It carries the structured diagnosis, the usage and the output length, and in full mode the
+ * redacted preview. Nothing here changes the stored outcome.
+ */
+async function recordOutputFailureSpan(
+  diagnosis: FailureDiagnosis,
+  description: string,
+  turn: ModelTurn | undefined,
+): Promise<void> {
+  const tracer = diagnosis.telemetry?.tracer;
+  if (tracer === undefined) return;
+  await tracer.startActiveSpan(
+    'scouting.agent_output',
+    {
+      attributes: {
+        'scouting.output.diagnosis': description,
+        ...turnAttributes(turn, diagnosis.candidateIds),
+        ...outputPreviewAttributes(turn, diagnosis.telemetry),
+      },
+    },
+    async (span) => {
+      span.setStatus({ code: SpanStatusCode.ERROR, message: 'agent_output_invalid' });
+      span.end();
+    },
+  );
+}
+
 async function handleAgentFailure(
   writer: AttemptWriter,
   persisted: EngineRun,
@@ -755,6 +823,7 @@ async function handleAgentFailure(
   methodologyKbVersion: string,
   signal: AbortSignal | undefined,
   error: unknown,
+  diagnosis: FailureDiagnosis,
 ): Promise<WorkflowOutcome> {
   if (signal?.aborted) throw new WorkflowError('cancelled', 'workflow was cancelled while the Agent was running');
   // The lease was lost (a newer owner holds the attempt): the abort came from us. Store nothing.
@@ -774,12 +843,20 @@ async function handleAgentFailure(
   if (error instanceof AgentRunFailedError) {
     const allowed = error.toolCalls.filter((c) => c.status === 'allowed').length;
     if (error.cause instanceof AgentStructuredOutputError) {
+      const turn = diagnosis.recorder.last();
+      const description = describeStructuredFailure(error.cause, turn, diagnosis.candidateIds);
+      await recordOutputFailureSpan(diagnosis, description, turn);
       return persistAbstention(writer, persisted, {
         status: 'failed',
         modelId,
         toolCallCount: allowed,
         methodologyKbVersion,
-        reasons: [{ code: 'agent_output_invalid', message: 'the Agent output did not match the assessment contract' }],
+        reasons: [
+          {
+            code: 'agent_output_invalid',
+            message: `the Agent output did not match the assessment contract (${description})`,
+          },
+        ],
       });
     }
   }
@@ -828,6 +905,8 @@ async function persistAbstention(
     /** Null when no methodology was retrieved (or retrieval did not match the requested version). */
     methodologyKbVersion?: string | null;
     reasons: AbstentionReason[];
+    /** True when the evidence validator refused the Agent output (reported as `rejected`). */
+    refusedByValidation?: boolean;
   },
 ): Promise<WorkflowOutcome> {
   setActiveAttributes({
@@ -842,7 +921,7 @@ async function persistAbstention(
     methodologyKbVersion: input.methodologyKbVersion ?? null,
     assessment: null,
     reasons: input.reasons,
-  });
+  }, input.refusedByValidation ?? false);
 }
 
 /** The single write path for every assessment: owner-checked, atomic with completing the attempt. */
@@ -857,6 +936,7 @@ async function storeFinal(
     assessment: VerifiedAssessment | null;
     reasons: AbstentionReason[];
   },
+  refusedByValidation = false,
 ): Promise<WorkflowOutcome> {
   try {
     const stored = await finalizeAssessmentAttempt(writer.db, {
@@ -864,7 +944,7 @@ async function storeFinal(
       ownerToken: writer.ownerToken,
       assessment: { runId: persisted.runId, ...row },
     });
-    return resultFromStored(persisted, stored, false, writer.attemptNumber);
+    return resultFromStored(persisted, stored, false, writer.attemptNumber, refusedByValidation);
   } catch (error) {
     if (error instanceof LeaseLostError) return lostLease(writer, persisted);
     throw error;
@@ -893,6 +973,7 @@ function inProgress(runId: string, engineOutcome: EngineRun['outcome'] | null, a
     toolCallCount: 0,
     methodologyKbVersion: null,
     attemptNumber,
+    businessOutcome: 'in_progress',
   };
 }
 
@@ -901,6 +982,7 @@ function resultFromStored(
   stored: ScoutingAssessment,
   replayed: boolean,
   attemptNumber: number | null,
+  refusedByValidation = false,
 ): WorkflowOutcome {
   const reasons = AbstentionReasonSchema.array().parse(stored.reasons);
   const base = {
@@ -915,9 +997,23 @@ function resultFromStored(
     attemptNumber,
   };
   if (stored.status === 'validated') {
-    return { ...base, status: 'validated', assessment: VerifiedAssessmentSchema.parse(stored.assessment), reasons: [] };
+    return {
+      ...base,
+      status: 'validated',
+      assessment: VerifiedAssessmentSchema.parse(stored.assessment),
+      reasons: [],
+      businessOutcome: 'completed',
+    };
   }
-  return { ...base, status: 'abstained', assessment: null };
+  // A stored `failed` attempt is a technical failure, reported to callers as an abstention. Replays cannot tell a
+  // validator refusal from an ordinary abstention, so they report `abstained`.
+  if (stored.status === 'failed') return { ...base, status: 'abstained', assessment: null, businessOutcome: 'failed' };
+  return {
+    ...base,
+    status: 'abstained',
+    assessment: null,
+    businessOutcome: refusedByValidation ? 'rejected' : 'abstained',
+  };
 }
 
 function outcomeReason(outcome: EngineRun['outcome']): AbstentionReason {

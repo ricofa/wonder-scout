@@ -53,7 +53,11 @@ export interface RunnerOptions {
 }
 
 /** The workflow dependencies for one principal. The MCP connector is bound to that principal, never to the body. */
-function workflowDepsFor(options: RunnerOptions, ctx: ScoutingContext): ScoutingWorkflowDeps {
+function workflowDepsFor(
+  options: RunnerOptions,
+  ctx: ScoutingContext,
+  readCapability?: 'assessment',
+): ScoutingWorkflowDeps {
   return {
     db: options.db,
     model: options.model,
@@ -67,6 +71,7 @@ function workflowDepsFor(options: RunnerOptions, ctx: ScoutingContext): Scouting
       entryPath: options.mcpEntryPath ?? MCP_ENTRY_PATH,
       databaseUrl: options.databaseUrl,
       principalId: ctx.userId,
+      ...(readCapability === undefined ? {} : { readCapability }),
     }),
   };
 }
@@ -80,7 +85,7 @@ export type DiscoveryAssessmentRunner = (ctx: ScoutingContext, input: unknown, o
 
 export function createDiscoveryAssessmentRunner(options: RunnerOptions): DiscoveryAssessmentRunner {
   return (ctx, input, workflowOptions) =>
-    runDiscoveryAssessment(workflowDepsFor(options, ctx), ctx, input, workflowOptions);
+    runDiscoveryAssessment(workflowDepsFor(options, ctx, 'assessment'), ctx, input, workflowOptions);
 }
 
 export interface AgentConfig {
@@ -98,6 +103,7 @@ export function telemetryFromConfig(lens: LensConfig | undefined): LensTelemetry
     secretKey: lens.secretKey,
     environment: lens.environment,
     release: lens.release,
+    captureMode: lens.captureMode,
   });
 }
 

@@ -9,6 +9,8 @@ export interface LensConfig {
   secretKey: string;
   environment: string;
   release: string;
+  /** Lens capture: `safe` (default, no bodies) or `full` (bodies, redacted before export). */
+  captureMode: 'safe' | 'full';
 }
 
 export interface QdrantConfig {
@@ -81,7 +83,14 @@ function lensFrom(env: NodeJS.ProcessEnv): LensConfig | undefined {
     secretKey: required(env, 'ANVIA_LENS_SECRET_KEY'),
     environment: optional(env, 'NODE_ENV') ?? 'development',
     release: 'api-16b',
+    captureMode: lensCaptureMode(optional(env, 'ANVIA_LENS_CAPTURE_MODE')),
   };
+}
+
+function lensCaptureMode(value: string | undefined): 'safe' | 'full' {
+  if (value === undefined || value === 'safe') return 'safe';
+  if (value === 'full') return 'full';
+  throw new Error('ANVIA_LENS_CAPTURE_MODE must be "safe" or "full"');
 }
 
 function tavilyMcpUrl(env: NodeJS.ProcessEnv): string | undefined {

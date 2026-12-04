@@ -52,6 +52,9 @@ function observation(
   };
 }
 
+/** Provider sources for fixtures whose players own no match rows: each value cites one record, which is accepted. */
+const NO_OWNED_ROWS = { matchRows: [], externalIds: [] };
+
 function validInputs(): MutableInputs {
   return {
     snapshotId: SNAPSHOT_ID,
@@ -149,7 +152,7 @@ describe('mapSnapshotToPlayerRecords', () => {
     const inputs = validInputs();
     const open = inputs.observations.map((o) => ({ ...o, sourceNamespace: 'openplay' }));
     const real = { ...inputs, observations: open };
-    const mapped = mapSnapshotToPlayerRecords(real, 'provider-data', { acceptedProviderNamespace: 'openplay' });
+    const mapped = mapSnapshotToPlayerRecords(real, 'provider-data', { acceptedProviderNamespace: 'openplay', providerAggregates: NO_OWNED_ROWS });
     expect(mapped.players.every((p) => p.provenance === 'provider-data')).toBe(true);
     expect(codeOf(() => mapSnapshotToPlayerRecords(real, 'provider-data'))).toBe('real_data_blocked');
     expect(codeOf(() => mapSnapshotToPlayerRecords(real, 'provider-data', { acceptedProviderNamespace: 'fpl' }))).toBe('real_data_blocked');
@@ -166,7 +169,7 @@ describe('mapSnapshotToPlayerRecords', () => {
     const noPosition = { ...inputs, positionRecords: inputs.positionRecords.slice(1) };
     expect(codeOf(() => mapSnapshotToPlayerRecords(noPosition))).toBe('snapshot_inconsistent');
     const open = { ...noPosition, observations: noPosition.observations.map((o) => ({ ...o, sourceNamespace: 'openplay' })) };
-    const mapped = mapSnapshotToPlayerRecords(open, 'provider-data', { acceptedProviderNamespace: 'openplay' });
+    const mapped = mapSnapshotToPlayerRecords(open, 'provider-data', { acceptedProviderNamespace: 'openplay', providerAggregates: NO_OWNED_ROWS });
     expect(mapped.players.length).toBe(inputs.statRows.length - 1);
   });
 

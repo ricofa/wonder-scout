@@ -13,7 +13,17 @@ export type WorkflowTelemetry = {
   tracer: Tracer;
   /** Agent observer bound to the same tracer. Captures in safe mode, so inputs and outputs are not recorded. */
   agentObserver: ReturnType<typeof createOtelObserver>;
+  /** Capture mode of the observer. Model output text is recorded on spans only in `full` mode. Default `safe`. */
+  captureMode?: LensCaptureMode;
+  /** Redaction applied to any captured text (credentials and configured secrets). Required for `full` capture. */
+  redact?: (value: unknown) => unknown;
 };
+
+/**
+ * `safe` records no prompt, response, error or metadata bodies. `full` records them for local observability; every
+ * captured value then passes through `redactForCapture` first. Default `safe`.
+ */
+export type LensCaptureMode = 'safe' | 'full';
 
 export type LensTelemetryOptions = {
   /** Lens base URL, for example http://localhost:3080. Spans go to its OTLP trace endpoint. */
@@ -23,7 +33,49 @@ export type LensTelemetryOptions = {
   environment: string;
   release: string;
   exportTimeoutMs?: number;
+  captureMode?: LensCaptureMode;
+  /** Extra exact values to redact from captured bodies (for example the model API key). */
+  secrets?: readonly string[];
 };
+
+const REDACTED = '[REDACTED]';
+
+/** Credential-shaped substrings: bearer and basic auth, API keys (`sk-…`), and cookie-style session pairs. */
+const CREDENTIAL_PATTERNS: readonly RegExp[] = [
+  /Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi,
+  /Basic\s+[A-Za-z0-9+\/]+=*/g,
+  /\bsk-[A-Za-z0-9_-]{8,}/g,
+  /(authorization|cookie|set-cookie)\s*[:=]\s*[^\s,;"]+/gi,
+  /\b(session_token|better-auth[\w.-]*)=[^\s;,"]+/gi,
+];
+
+/** Object keys whose values are never captured, whatever they contain. */
+const SENSITIVE_KEY = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api[_-]?key|password|secret|token|session_token)$/i;
+
+/**
+ * Redacts exact secret values and credential-shaped strings from any JSON-like value, recursively. Used as the
+ * capture transform in `full` mode, so keys and session cookies never reach Lens even if a prompt or error echoes them.
+ */
+export function redactForCapture(value: unknown, secrets: readonly string[] = []): unknown {
+  const exact = secrets.filter((s) => s.length >= 6);
+  const scrub = (text: string): string => {
+    let out = text;
+    for (const secret of exact) out = out.split(secret).join(REDACTED);
+    for (const pattern of CREDENTIAL_PATTERNS) out = out.replace(pattern, REDACTED);
+    return out;
+  };
+  const walk = (input: unknown): unknown => {
+    if (typeof input === 'string') return scrub(input);
+    if (Array.isArray(input)) return input.map(walk);
+    if (input !== null && typeof input === 'object') {
+      return Object.fromEntries(
+        Object.entries(input).map(([k, v]) => [k, SENSITIVE_KEY.test(k) ? REDACTED : walk(v)]),
+      );
+    }
+    return input;
+  };
+  return walk(value);
+}
 
 export type LensTelemetry = WorkflowTelemetry & {
   /** Exports buffered spans. Call before exit so a short run is not lost. */
@@ -38,6 +90,18 @@ const TRACER_NAME = 'wonderscout.scouting-workflow';
  * internally. The public Lens client does not expose a span API, so the workflow owns its provider.
  */
 export function createLensTelemetry(options: LensTelemetryOptions): LensTelemetry {
+  const captureMode = options.captureMode ?? 'safe';
+  const secrets = [options.publicKey, options.secretKey, ...(options.secrets ?? [])];
+  const observer =
+    captureMode === 'full'
+      ? {
+          captureMode,
+          transformInput: (v: unknown) => redactForCapture(v, secrets),
+          transformOutput: (v: unknown) => redactForCapture(v, secrets),
+          transformError: (m: string) => String(redactForCapture(m, secrets)),
+          transformMetadata: (m: Record<string, unknown>) => redactForCapture(m, secrets) as Record<string, unknown>,
+        }
+      : { captureMode };
   const auth = `Basic ${Buffer.from(`${options.publicKey}:${options.secretKey}`).toString('base64')}`;
   const exporter = new OTLPTraceExporter({
     url: `${options.baseUrl.replace(/\/+$/, '')}/api/public/otel/v1/traces`,
@@ -58,7 +122,9 @@ export function createLensTelemetry(options: LensTelemetryOptions): LensTelemetr
   const tracer = provider.getTracer(TRACER_NAME);
   return {
     tracer,
-    agentObserver: createOtelObserver({ tracer, captureMode: 'safe', serviceName: 'wonderscout-scouting-workflow' }),
+    agentObserver: createOtelObserver({ tracer, serviceName: 'wonderscout-scouting-workflow', ...observer }),
+    captureMode,
+    redact: (value: unknown) => redactForCapture(value, secrets),
     flush: () => provider.forceFlush(),
     shutdown: () => provider.shutdown(),
   };
@@ -75,7 +141,9 @@ export async function traced<T>(
   if (tracer === undefined) return fn();
   return tracer.startActiveSpan(name, { attributes }, async (span) => {
     try {
-      return await fn();
+      const result = await fn();
+      span.setStatus({ code: SpanStatusCode.OK });
+      return result;
     } catch (error) {
       span.setStatus({ code: SpanStatusCode.ERROR, message: error instanceof Error ? error.name : 'unknown' });
       throw error;

@@ -80,6 +80,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       replayed: false,
       assessment: null,
       reasons: [{ code: 'insufficient_evidence', message: 'fake runner' }],
+      businessOutcome: 'abstained',
       modelId: 'fake-discovery',
       toolCallCount: 0,
       methodologyKbVersion: null,

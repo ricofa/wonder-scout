@@ -18,6 +18,7 @@ import {
   isRegisteredSynthetic,
 } from './guards.js';
 import { loadSnapshotInputs } from './loader.js';
+import { loadProviderAggregateSources } from './aggregate-provenance.js';
 import { mapSnapshotToPlayerRecords, type MappedSnapshot, type SnapshotInputs } from './mapping.js';
 
 /**
@@ -85,7 +86,12 @@ export async function loadMappedSnapshot(db: Db, snapshotId: string, capability?
   const providerReadCapability = capability === DISCOVERY_CAPABILITY || capability === ASSESSMENT_CAPABILITY;
   const acceptedProviderNamespace =
     providerReadCapability && dataProvenance === PROVIDER_PROVENANCE ? uniformNamespace(inputs.observations) : undefined;
-  const mapped = mapSnapshotToPlayerRecords(inputs, dataProvenance, { acceptedProviderNamespace });
+  // Provider season totals are checked against the player's own match rows (aggregate provenance, 23I-J / 25B).
+  const providerAggregates =
+    dataProvenance === PROVIDER_PROVENANCE
+      ? await loadProviderAggregateSources(db, snapshotId, validated.snapshot.seasonId, inputs.statRows.map((r) => r.playerId))
+      : undefined;
+  const mapped = mapSnapshotToPlayerRecords(inputs, dataProvenance, { acceptedProviderNamespace, providerAggregates });
   return { ...validated, inputs, mapped, dataProvenance };
 }
 
