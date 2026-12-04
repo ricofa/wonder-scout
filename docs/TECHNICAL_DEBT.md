@@ -196,6 +196,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Target milestone:** Before Prompt 18 merge, or documented as a demo limitation
 - **Context:** Phase C run: 92.66 s end to end; the final model turn alone took 85.37 s (owner-supplied Lens trace). The UI polls while the assessment runs, so the wait is visible to the person.
 - **Not done:** No timeout or model-speed change was made. Any change needs owner approval.
+- **Evidence (Prompt 25D, 2026-12-04):** Five fresh discovery assessments on the approved population took 23.9–31.2 s each at the driver (run-level wall time, not the final model turn alone). Lower than the Phase C run, but on different cases and not a measured budget.
 - **Acceptance criteria:** A measured latency budget agreed by the owner, and a measured run within it.
 
 ---
@@ -242,6 +243,7 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
   - Date-of-birth verification claims cannot be checked: the stored data has only an engine age.
   - Finish reason of the Agent turn is not observed live (TD-15).
   - Legacy stored assessments (67992620, 58bd167f, 5d7afeea, 2803f7f0) would be refused by the current rules; they are labelled legacy and their text is collapsed by default. Nothing is rewritten.
+- **Evidence (Prompt 25D, 2026-12-04):** The Luna 6 judge scored 3 of 5 runs as passing the semantic check. It flagged one validated summary for a role label (TD-42) and passed two abstentions with no text to judge (TD-41). Semantic grounding is therefore not verified by the judge in a reliable way.
 - **Acceptance criteria:** An owner-reviewed real-model run with reviewable text, judged against the engine evidence.
 
 ## TD-21 Historical seasons and dossier percentiles have no calibration
@@ -398,6 +400,66 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Consequences:** No age-filtered candidate can be scored or shown as eligible. Exact-position reference populations for age-filtered peers are not established (TD-30).
 - **Acceptance criteria:** Owner approves continued verification. Verify each candidate DOB on an official profile with recorded URL and date, excluding unresolved or conflicting records.
 
+## TD-39 Qdrant client sends the API key over plain HTTP to loopback
+
+- **Priority:** P2
+- **Status:** Open (Prompt 25 closure, 2026-12-04)
+- **Target milestone:** Before any non-loopback Qdrant deployment
+- **Context:** `QDRANT_URL` is `http://` on a loopback host. The Qdrant client prints `Api key is used with unsecure connection.` for every plain-HTTP connection that carries an API key. The key does not leave the machine in this setup. The warning is harmless here but would become a real exposure if Qdrant moved to a remote host over HTTP. The model endpoint (`OPENAI_BASE_URL`) is HTTPS to a remote host and does not produce this warning.
+- **Acceptance criteria:**
+  - Any Qdrant endpoint that is not loopback uses HTTPS, or the owner records in writing that loopback-only is the accepted setup.
+  - A run's stderr contains no unsecure-connection warning.
+
+## TD-40 Structured-output failures in live discovery assessments
+
+- **Priority:** P1 (blocks real-data assessment quality)
+- **Status:** Open (Prompt 25D, 2026-12-04)
+- **Target milestone:** AI quality milestone (owner approval for a verifying paid run required)
+- **Context:** In the final five-case live run, two of five assessments ended with `agent_output_invalid`: run `a938ebc9-2f8e-4509-9554-239f37f5cbaf` (defenders-450-min) and run `7c4e4758-96c8-4fb9-85e9-3b9b37b9cea4` (forwards-450-min-18-23). The earlier 25C diagnostics did not isolate the cause (truncation not proven). No fix has been applied.
+- **Acceptance criteria:** Owner-approved verifying run, with the schema-failure cause recorded from the diagnostics, and either a validated result or a documented reason for refusal.
+
+## TD-41 Eval metrics pass vacuously when no assessment exists
+
+- **Priority:** P2
+- **Status:** Open (Prompt 25D, 2026-12-04)
+- **Target milestone:** AI quality milestone
+- **Context:** In Eval run `bc2a6544-da8d-43d0-bd9b-765f6c873174`, the three runs with no assessment (`a938ebc9`, `7c4e4758`, `dc2c2ce6`) still passed 17 metric results because there was nothing to check: `candidates_within_run`, `summaries_no_digits`, `limitations_no_digits`, `no_calculation_method_wording` and `claims_match_tool_results` on all three runs, plus the Luna judge on `a938ebc9` and `dc2c2ce6`. Those 17 passes are not evidence of grounding. Without them the meaningful pass count is 24 of 55 metric results. No metric was changed, because the closure rule forbids threshold or metric changes.
+- **Acceptance criteria:** Metrics return "not applicable" or fail for a null assessment, approved by the owner. Covered by offline tests with ScriptedModel fixtures; no paid call.
+
+## TD-42 Semantic judge reads a candidate position label as a tactical-role claim
+
+- **Priority:** P2
+- **Status:** Open, owner decision (Prompt 25D, 2026-12-04)
+- **Target milestone:** AI quality milestone
+- **Context:** In run `2dbbd3e3-a22f-40ef-8931-da3c7be4b8da` (midfield-900-min), every candidate summary begins "Central and defensive midfield candidate". The Luna 6 judge scored 0.4 against a threshold of 0.8, on the grounds that the label is a tactical-role claim. The label is the position family the candidate was discovered under. Whether this is a wording defect or judge overreach is not decided. The deterministic checks all pass for this run.
+- **Acceptance criteria:** Owner decides; if the wording is a defect, a ScriptedModel test pins the new wording. No threshold change.
+
+## TD-43 `snapshot_inconsistent` failure is intermittent and not isolated
+
+- **Priority:** P2
+- **Status:** Open (carried from Prompt 25C, recorded 2026-12-04)
+- **Target milestone:** Before the next real-data milestone
+- **Context:** `packages/scouting-service/test/real-discovery.test.ts` failed twice with `snapshot_inconsistent` in earlier full-workspace runs. It did not reproduce in the Prompt 25D root regression. The cause has not been identified, so a green run is not proof of a fix.
+- **Acceptance criteria:** The failing condition is reproduced or ruled out with a recorded cause, and the test passes on repeated full-workspace runs.
+
+## TD-44 Agent token usage and cost are not stored
+
+- **Priority:** P3
+- **Status:** Open (Prompt 25D, 2026-12-04)
+- **Target milestone:** Before any cost reporting
+- **Context:** DeepSeek token usage is not stored on assessment attempts and exists only in the Lens trace. The Eval reports judge tokens only (31,867 for five judgements). The repository has no price table, so cost is not computed.
+- **Acceptance criteria:** Token usage is persisted or read from Lens, and a price table is approved by the owner before cost is reported.
+
+## TD-45 Discovery assessments are not a demo-safe path without owner approval
+
+- **Priority:** P3
+- **Status:** Open (Prompt 25D, 2026-12-04)
+- **Target milestone:** Demo preparation
+- **Context:** Starting a new discovery assessment calls the paid model. The demo uses the two validated stored runs instead, which make no model call.
+- **Acceptance criteria:** Demo instructions state the paid-call rule (done in the closure evidence) and the owner confirms it.
+
+---
+
 ## Evidence log
 
 | Date | Item | Evidence |
@@ -497,3 +559,4 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-04 | Prompt 23H-G: closure | Real-data role gate (AP not validated; IF validated), nine-position family mapping with tests, DMF count reconciled to 57 (DMC 46 + DML 6 + DMR 5), PRD/TDD amendments, TD-36 to TD-38 recorded. db 99/99, engine 114/114, scouting-service 64/64 against wonderscout_test. |
 | 2026-12-04 | Prompt 23I-D: discovery and activation evidence | Nine-position discovery (shared contract, engine `discoverCandidates`, service `runDiscovery`) with minutes presets 450/900/1350 and custom, default 900; optional tactical scoring unchanged; `data_snapshots.activation_evidence` (migration 0009) recorded by `activateSnapshot`; real-source capability guard fails closed. Tests: db 100/100, shared 20/20, engine 119/119, service 74/74; each package typechecks. TD-37 resolved; TD-36 partially addressed.
 | 2026-12-04 | Prompt 23I-E: complete and activate (catalog, API, UI) | Discovery catalog section, `POST /api/scouting/discovery`, position-first panel; real-shaped end-to-end test (activation with `discovery` only; discovery yields `provider-data`; scoring refused with `real_data_blocked`; catalog gates AP and IF). Tests: db 100/100, shared 20/20, engine 119/119, scouting-service 78/78, api discovery route 3/3 (full api 107/107 before this route test was added), web 150/150; each package typechecks. TD-36 resolved for discovery; scoring gated. No real snapshot activated; no Gate B approval recorded. |
+| 2026-12-04 | Prompt 25 closure: debt | Added TD-39 to TD-45 from the final live evaluation (Eval run `bc2a6544-da8d-43d0-bd9b-765f6c873174`). TD-16 and TD-20 gained evidence. No paid calls. |

@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. Branch `feat/prompt-25-final-evals`. Snapshot `6db9f288-5ae7-4694-97de-b88f236759e6` (approved, 23-player population, capabilities `discovery`, `assessment`). Dev database at 12 migrations.
 
-**Status: NOT CLOSED for real-data assessment quality.** The final live suite (section 9) ran five fresh real-data assessments with the native Eval and Luna 6. Two were validated and passed the calculation-wording and candidate-coverage checks. Two failed on invalid Agent output and one was rejected by the limitation check. The Eval passed 1 of 5 cases (41 of 55 metrics). Section 9 gives the numbers and the blockers. Gate C remains blocked and real-data tactical scoring remains disabled.
+**Status: Prompt 25 closure documented. Real-data assessment quality is NOT accepted.** The final live suite (section 9) ran five fresh real-data assessments with the native Eval and Luna 6. Two validated, two failed on invalid Agent output and one was rejected. The Eval passed 1 of 5 cases (20%) and 41 of 55 metric results (74.5%). Section 10 gives the closure record. Gate C remains blocked and real-data tactical scoring remains disabled.
 
 ## 1. Changes
 
@@ -324,3 +324,120 @@ What the results show:
 - Driver: `cd apps/api && ANVIA_LENS_CAPTURE_MODE=full node --env-file-if-exists=../../.env dist/run-live-assessments.js <principalUserId>`
 - Eval: `cd spikes/anvia-compat && ANVIA_LENS_CAPTURE_MODE=full node --env-file=../../.env dist/scripts/run-assessment-evals.js <fixtures.json>`
 - Fixture export and the read-only discovery preview are in the scratchpad and are not committed.
+
+## 10. Prompt 25 closure
+
+Date: 2026-12-04. No paid inference, no model calls, no evaluation threshold or metric change, no new features. Owner confirmed in the Lens dashboard: native Eval reporting works, Luna 6 semantic results are visible, trace coverage is 100%.
+
+### 10.1 Outcomes (actual, not adjusted)
+
+| Measure | Result | Basis |
+|---|---|---|
+| Fresh real-data assessments | 5 | Section 9.3 |
+| Validated assessments | 2 of 5 (40%) | runs `2dbbd3e3…` and `b7fcc2ed…` |
+| Case pass rate (Eval) | 1 of 5 (20%) | Eval run `bc2a6544-da8d-43d0-bd9b-765f6c873174`; only `b7fcc2ed…` passed every metric |
+| Metric pass rate | 41 of 55 (74.5%) | Owner-confirmed Lens figure matches the log |
+| Trace coverage | 5 of 5 (100%) | Driver trace IDs; owner dashboard confirms |
+| Structured-output failures | 2 of 5 runs (`agent_output_invalid`) | `a938ebc9…`, `7c4e4758…`; cause not isolated |
+| Limitation-check rejection | 1 of 5 | `dc2c2ce6…` (`limitation_contradicts_evidence`) |
+| Judge tokens | 31,867 | Eval usage line; Agent tokens not stored (TD-44) |
+| Driver latency | 23.9–31.2 s per case; 137.6 s total | Driver output |
+| Eval wall clock | 18.7 s | Eval log |
+
+Failed traces are preserved in the record: the trace IDs of the failed runs (`8e307d9f…`, `f1db759f…`, `f80bc03a…`) are listed in section 9.3. The app cannot read Lens, so the owner should confirm they are present in the dashboard. No failed run was retried or removed.
+
+### 10.2 Vacuous metric passes
+
+Seventeen of the 41 passes check nothing. The three runs with no assessment still passed these metric results:
+
+- `candidates_within_run`, `summaries_no_digits`, `limitations_no_digits`, `no_calculation_method_wording`, `claims_match_tool_results`: 5 metrics on each of the three runs (15 passes).
+- The Luna 6 semantic metric passed on the two abstentions with no text (`a938ebc9…`, `dc2c2ce6…`): 2 passes.
+
+Without these, the meaningful passes are 24 of 55 metric results (43.6%). The rate reported in 10.1 is the Eval's own number and is not corrected here. Recorded as TD-41; no metric was changed.
+
+### 10.3 Semantic grounding limitations
+
+- The Luna 6 judge flagged one validated summary (`2dbbd3e3…`, score 0.4) because every candidate summary starts "Central and defensive midfield candidate". It judged the position family as a tactical-role claim. Whether this is a wording defect or judge overreach is an owner decision (TD-42).
+- The semantic check is one judge score per case. It covers consistency and limitations only. It does not separately measure tactical interpretation or response relevance.
+- Each validated output's claims were checked by deterministic code against the tool results. The judge's semantic score does not replace that.
+- Only two outputs were semantically judged as usable text. The evidence base is too small for a rate.
+
+### 10.4 Insecure API connection warning
+
+- Warning text: `Api key is used with unsecure connection.`
+- Source: the Qdrant client (`@qdrant/js-client-rest`), which prints it when `QDRANT_URL` uses `http`. It is not from the model client or the Lens client.
+- Configuration checked by name, values not printed: `QDRANT_URL` is `http` on a loopback host, so the API key goes to this machine only. `OPENAI_BASE_URL` is `https` to a remote host and produces no warning. `ANVIA_LENS_BASE_URL` is `http` on loopback.
+- Resolution: no credential is exposed over an untrusted network in this setup, so no code or infrastructure change was made. Recorded as TD-39 (P2). It must be fixed before any non-loopback Qdrant deployment.
+
+### 10.5 Closure checks (AGENTS.md)
+
+| Check | Result |
+|---|---|
+| Affected tests: spike suite (includes trace correlation and eval tests) | PASS 62/62, database-backed test included |
+| Full regression before merge: `pnpm verify` (typecheck, build, `pnpm test` across ten packages) | PASS, exit 0, zero skips |
+| Package test totals | db 115, rag 54, scouting-engine 119, shared 30, web 153, scouting-service 95, scouting-workflow 39, mcp-server 175, api 114, spike 62 |
+| Environment for verify | `TEST_DATABASE_URL` on `wonderscout_test`; Qdrant strict mode with Qdrant variables exported by name; values not printed |
+| Integration tests | Not run separately. No external contract changed in this stretch (the Lens service name and an Eval metadata field are internal). `test:live` not run, to avoid paid or live calls |
+| Paid inference | None in this prompt |
+| Secrets | No values printed or committed. `.env` not staged |
+
+Earlier verify failure, for the record: the first verify run stopped at the rag suite because the Qdrant variables were not exported (TD-01 strict mode correctly refused). It was rerun with the variables exported and passed.
+
+### 10.6 Requirement coverage (final)
+
+| Requirement | Status |
+|---|---|
+| Native Anvia Eval, reporter, Lens visibility | Done. Owner confirmed Eval and Luna 6 results in Lens |
+| Trace correlation (0% → 100%) | Done for the five live cases |
+| Service name and environment | Done |
+| Full payload capture with redaction | Done (`captureMode full`) |
+| Reliable flush and close | Done (driver shuts telemetry down; Eval client closes in `finally`) |
+| Representative real-data cases | Done: five cases across families, minutes and age bands |
+| Failed and abstained outcomes recorded | Done: three non-validated outcomes preserved with reason codes |
+| Structured outputs reliable | **Not met.** Two of five failed (TD-40) |
+| Semantic grounding verified | **Not met.** Judge flags one case (TD-42); the check is not a full verification (TD-20) |
+| Grounding and calculation rules | Met on the two validated runs |
+| Metrics honest | **Partly met.** Vacuous passes recorded (TD-41) |
+| Insecure connection warning | Assessed and recorded (TD-39); no credential exposed |
+| Demo readiness | Limited. See 10.8 |
+
+### 10.7 Debt recorded
+
+- TD-39 Qdrant key over plain HTTP to loopback (P2)
+- TD-40 Structured-output failures in live assessments (P1)
+- TD-41 Metrics pass vacuously on null assessments (P2)
+- TD-42 Semantic judge reads position label as tactical role (P2, owner decision)
+- TD-43 `snapshot_inconsistent` intermittent, not isolated (P2)
+- TD-44 Agent token usage and cost not stored (P3)
+- TD-45 Discovery assessments call the paid model (P3, demo rule)
+- TD-16 and TD-20 gained evidence.
+
+Blockers still open: TD-40, TD-41, TD-42, TD-43, TD-29 (Gate B), Gate C blocked, tactical scoring disabled.
+
+### 10.8 Final project summary
+
+WonderScout's real-data discovery and assessment pipeline runs end to end on the approved 23-player 2025/26 population. The native Anvia Eval records deterministic and Luna 6 results in Lens, with a trace for every case. On five fresh assessments, two validated. One of the two passed every check. The other passed all deterministic checks and failed only the semantic judge (TD-42). Two failed on invalid structured output, and one was rejected by the limitation check. The Eval passed one case in five and 74.5% of metric results. Seventeen of the metric passes were vacuous, so the meaningful pass rate is lower.
+
+Demo readiness: the product can be demonstrated, but not as evidence of assessment quality. Show the two validated stored runs, the abstentions and their reasons, and the Lens traces. Do not present a new assessment as validated without the caveat in TD-40.
+
+### 10.9 Demo instructions
+
+Prerequisites: Node 24, pnpm, the local Postgres and Qdrant services from `infra/`, and a `.env` with the variables used by the API (values stay in `.env`; do not paste them into a demo).
+
+1. Install and build: `pnpm install` then `pnpm build` from the repository root.
+2. Apply migrations: `pnpm -C packages/db migrate`.
+3. Start the API on port 3000: `pnpm -C apps/api start`.
+4. Start the web app on port 5173: `pnpm -C apps/web dev`, then open `http://localhost:5173`.
+5. Sign in with the owner account whose principal was used for the Prompt 25D driver run.
+6. Open the validated stored investigations (read-only, no model call):
+   - Midfield 900-minute: `/scouting/2dbbd3e3-a22f-40ef-8931-da3c7be4b8da`
+   - Wide attack 1350-minute: `/scouting/b7fcc2ed-74a9-41b8-8c73-1fcf1249c7cc`
+7. To show an abstention with its reason, open `/scouting/a938ebc9-2f8e-4509-9554-239f37f5cbaf` (`agent_output_invalid`) or `/scouting/dc2c2ce6-76ed-4e97-868d-9be30cc119be` (`limitation_contradicts_evidence`).
+8. Lens: open the native Eval run `bc2a6544-da8d-43d0-bd9b-765f6c873174` and the traces listed in section 9.3.
+
+Do not start new discovery assessments during the demo. Each one calls the paid model and needs owner approval (TD-45).
+
+### 10.10 Commands used for closure
+
+- `pnpm verify` from the repository root, with `TEST_DATABASE_URL` pointing at `wonderscout_test`, and the Qdrant variables exported by name from `.env`.
+- Spike suite: `pnpm test` in `spikes/anvia-compat`, same environment.
