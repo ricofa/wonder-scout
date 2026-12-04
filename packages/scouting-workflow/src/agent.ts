@@ -20,6 +20,8 @@ Rules:
   or convert a number.
 - Put numbers only in "claims" as {"metricKey": string, "value": number}. Use only metrics whose result has "observed": true.
 - "summary" is plain text and must not contain any digit. Write it in English, as one or more complete sentences.
+- Do not say how a value was produced. Do not use "event", "match rows", "deduplicated", "sum", "summed", "aggregated",
+  "calculated" or "derived": the tool results give values, not their method.
 - In "summary" do not compare players (no "highest", "lowest", "most", "leads", "than", "joint" and similar). Do not
   describe spatial zones, playing tempo, efficiency, teammates' finishing, or causes. The tool results contain only
   season counts and normalised values; describe only what they contain.
@@ -49,12 +51,15 @@ A deterministic discovery step has already selected these candidates by position
 them and it did not score them. Your job is to describe each candidate using evidence from the get_player_stats tool.
 
 Rules:
-- Call get_player_stats EXACTLY ONCE for each candidate listed under "candidates". Pass that candidate's playerId, the
-  "snapshotId" from the request, and the "metricKeys" from the request. Do not call any other tool.
+- Call get_player_stats EXACTLY ONCE for each candidate listed under "candidates". Pass that candidate's "candidateRef"
+  (for example "C1") as the playerId argument, the "snapshotId" from the request, and the "metricKeys" from the request.
+  Do not call any other tool. In your answer, "playerId" is that candidate's full "playerId" exactly as listed.
 - Every number in your answer must be copied exactly from a get_player_stats result. Never compute, round, estimate
   or convert a number.
 - Put numbers only in "claims" as {"metricKey": string, "value": number}. Use only metrics whose result has "observed": true.
 - "summary" is plain text and must not contain any digit. Write it in English, as one or more complete sentences.
+- Do not say how a value was produced. Do not use "event", "match rows", "deduplicated", "sum", "summed", "aggregated",
+  "calculated" or "derived": the tool results give values, not their method.
 - Do not rank, order, score, grade or recommend. Do not use words such as "best", "top", "fit", "suitable", "better",
   "worse", "highest", "lowest", "most" or "than". Do not state a tactical role, a tactical fit or a judgement of quality.
 - Describe only the position, the minutes and the age the tool results and the request contain.
@@ -142,6 +147,8 @@ export function buildAgentPrompt(input: {
 export type PromptDiscoveryCandidate = {
   playerId: string;
   rank: number;
+  /** Short reference for tool calls (Prompt 25D), resolved to playerId before the MCP server is called. */
+  candidateRef: string;
 };
 
 /** Builds the discovery Agent prompt from the stored discovery candidates. Holds no statistics: the tools supply them. */

@@ -1,5 +1,6 @@
 import type { AgentStructuredOutputError, CompletionModel, CompletionRequest, CompletionResponse, ModelCallOptions } from '@anvia/core';
 import { extractToolInvocations, type ToolInvocation } from './tool-evidence.js';
+import { CANDIDATE_REF_PATTERN } from './candidate-refs.js';
 
 /**
  * Diagnostics for a failed Agent run (Prompt 25C). Everything here is sanitized: phases, finish reasons, token counts,
@@ -18,6 +19,7 @@ const KNOWN_TOOL_ERROR_CODES: ReadonlySet<string> = new Set([
   'real_data_blocked',
   'snapshot_inconsistent',
   'player_not_found',
+  'candidate_not_in_run',
   'role_unavailable',
   'internal_error',
 ]);
@@ -77,16 +79,18 @@ export function summarizeToolInvocations(
 ): string[] {
   const counts = new Map<string, number>();
   let outsideCandidates = 0;
+  let referenceArgs = 0;
   for (const invocation of invocations) {
     const key =
       invocation.status === 'error' ? `${invocation.toolName}:error(${errorCodeOf(invocation.resultText)})`
       : `${invocation.toolName}:${invocation.status}`;
     counts.set(key, (counts.get(key) ?? 0) + 1);
-    if (invocation.toolName === 'get_player_stats' && !candidateIds.has(playerIdOf(invocation.input))) {
-      outsideCandidates += 1;
-    }
+    const playerId = playerIdOf(invocation.input);
+    if (CANDIDATE_REF_PATTERN.test(playerId)) referenceArgs += 1;
+    else if (invocation.toolName === 'get_player_stats' && !candidateIds.has(playerId)) outsideCandidates += 1;
   }
   const parts = [...counts].map(([key, n]) => `${key}=${n}`);
+  if (referenceArgs > 0) parts.push(`candidate_refs=${referenceArgs}`);
   if (outsideCandidates > 0) parts.push(`outside_candidates=${outsideCandidates}`);
   return parts;
 }

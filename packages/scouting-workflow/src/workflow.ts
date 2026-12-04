@@ -30,6 +30,7 @@ import {
   type ScoutingRequest,
 } from '@wonderscout/scouting-service';
 import { buildAgentPrompt, buildDiscoveryAgentPrompt, createScoutingWorkflowAgent, type AssessmentKind } from './agent.js';
+import { candidateRefFor, guardCandidateTools } from './candidate-refs.js';
 import {
   AbstentionReasonSchema,
   DiscoveryAssessmentRequestSchema,
@@ -532,7 +533,7 @@ async function executeDiscoveryAttempt(
     season: request.discovery.season,
     families: request.discovery.families,
     metricKeys: DISCOVERY_METRIC_KEYS,
-    candidates: engineCandidates.map((c) => ({ playerId: c.playerId, rank: c.rank })),
+    candidates: engineCandidates.map((c) => ({ playerId: c.playerId, rank: c.rank, candidateRef: candidateRefFor(c.rank) })),
     methodology: passages.map(toPromptPassage),
   });
   return assessWithAgent(deps, writer, persisted, {
@@ -618,7 +619,8 @@ async function assessWithAgent(
     const candidateIds = new Set(step.engineCandidates.map((c) => c.playerId));
     const diagnosis: FailureDiagnosis = { recorder, candidateIds, telemetry };
     const agent = createScoutingWorkflowAgent(recorder.model, {
-      mcpServers: connection.servers,
+      // Discovery tool calls resolve candidate references to canonical ids here, before the MCP server (Prompt 25D).
+      mcpServers: step.kind === 'discovery' ? guardCandidateTools(connection.servers, step.engineCandidates) : connection.servers,
       ...(deps.maxTokens === undefined ? {} : { maxTokens: deps.maxTokens }),
       ...(deps.maxTurns === undefined ? {} : { maxTurns: deps.maxTurns }),
       ...(telemetry === undefined ? {} : { observability: { observers: { lens: telemetry.agentObserver }, primaryTrace: 'lens' } }),

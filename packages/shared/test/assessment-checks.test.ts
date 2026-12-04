@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkStoredAssessment, checkSummaryNumbers, checkSummary, computeMeasuredComparisons, type CheckableCandidate } from '../src/assessment-checks.js';
+import { checkLimitation, checkStoredAssessment, checkSummaryNumbers, checkSummary, computeMeasuredComparisons, type CheckableCandidate } from '../src/assessment-checks.js';
 
 const A = '30000000-0000-4000-8000-000000000001';
 const B = '30000000-0000-4000-8000-000000000002';
@@ -30,6 +30,17 @@ describe('computeMeasuredComparisons', () => {
 describe('checkSummary diagnostics', () => {
   it('accepts football wording that is not a claim about another player', () => {
     expect(checkSummary('He plays behind the defence and ahead of the back line most of the time.')).toEqual([]);
+  });
+
+  it('refuses a summary that says how a total was produced (OpenPlay terminology, Prompt 25D)', () => {
+    const reasons = checkSummary('He is listed with 900 minutes from event-derived, deduplicated match rows that were summed.');
+    expect(reasons.map((r) => r.code)).toEqual(['unsupported_claim']);
+    expect(reasons[0]?.message).toContain('calculation method');
+    expect(reasons[0]?.message).not.toContain('event-derived, deduplicated');
+  });
+
+  it('accepts a plain description of the metric and its value', () => {
+    expect(checkSummary('The player has a season total of key passes and minutes played in the stored data.')).toEqual([]);
   });
 
   it('reports the rule and the vocabulary term only', () => {
@@ -97,5 +108,21 @@ describe('checkSummaryNumbers (numerical grounding of free text)', () => {
 
   it('uses the number of decimals written: 0.40 does not ground 0.452', () => {
     expect(checkSummaryNumbers('A rate of 0.40 per match.', [0.452])).toHaveLength(1);
+  });
+});
+
+describe('calculation-method wording (Prompt 25D)', () => {
+  it('refuses a summary that says a total was summed from deduplicated match rows', () => {
+    const reasons = checkSummary('The season minutes total is observed from deduplicated match rows and summed across matches.');
+    expect(reasons.map((r) => r.code)).toEqual(['unsupported_claim']);
+  });
+
+  it('refuses a limitation that describes how the total was produced', () => {
+    const reasons = checkLimitation('Minutes are reported as a summed season figure from deduplicated match rows.', ['per90']);
+    expect(reasons.map((r) => r.code)).toEqual(['unsupported_claim']);
+  });
+
+  it('keeps a limitation that states only what the tool result contains', () => {
+    expect(checkLimitation('Only the minutes metric was requested, so no other season counts were available.', ['rate_passthrough'])).toEqual([]);
   });
 });

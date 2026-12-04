@@ -6,12 +6,15 @@ import { LexicalMethodologyRetriever, loadKnowledgeBase } from '@wonderscout/rag
 import { fileURLToPath } from 'node:url';
 import { createStdioMcpConnector, type McpConnector } from '../src/mcp-connector.js';
 import { runDiscoveryAssessment, type ScoutingWorkflowDeps } from '../src/workflow.js';
+import { extractToolInvocations } from '../src/tool-evidence.js';
 import { openDb, testDatabaseUrl } from './helpers.js';
 import {
   ScriptedModel,
   answerDiscoveryFromEvidence,
   notJson,
+  requestStatsByCandidateRef,
   requestStatsForAllCandidates,
+  requestStatsForOutsider,
   type ScriptStep,
 } from './scripted-model.js';
 
@@ -154,3 +157,29 @@ describe('discovery-based AI assessment (ScriptedModel, synthetic fixture)', () 
     expect(model.calls).toBe(0);
   });
 });
+
+describe('candidate references in discovery tool calls (Prompt 25D, ScriptedModel, real stdio MCP)', () => {
+  it('resolves C<rank> references to the canonical ids and stores a validated assessment', async () => {
+    const model = new ScriptedModel('scripted-discovery-refs', [requestStatsByCandidateRef, answerDiscoveryFromEvidence()]);
+    const result = await runDiscoveryAssessment(depsFor(model), ctx(), requestFor('disc-refs-1'));
+
+    expect(result.status).toBe('validated');
+    expect(result.toolCallCount).toBe(result.assessment?.candidates.length);
+  });
+
+  it('refuses a playerId that is not a candidate of the run, and the MCP server never sees it', async () => {
+    const outsider = '00000000-0000-4000-8000-000000000001';
+    const seen: { status: string; resultText: string }[] = [];
+    const capture: ScriptStep = (request, options) => {
+      for (const i of extractToolInvocations(request.chatHistory)) seen.push({ status: i.status, resultText: i.resultText });
+      return answerDiscoveryFromEvidence()(request, options);
+    };
+    const model = new ScriptedModel('scripted-discovery-outsider', [requestStatsForOutsider(outsider), capture]);
+    await runDiscoveryAssessment(depsFor(model), ctx(), requestFor('disc-outsider-1'));
+
+    const refusal = seen.find((s) => s.resultText.includes('candidate_not_in_run'));
+    expect(refusal?.status).toBe('error');
+    expect(seen.some((s) => s.resultText.includes(outsider))).toBe(false);
+  });
+});
+

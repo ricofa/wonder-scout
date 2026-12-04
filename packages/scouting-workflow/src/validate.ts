@@ -11,6 +11,7 @@ import {
   type VerifiedAssessment,
 } from '@wonderscout/shared';
 import type { AgentAssessment } from './contracts.js';
+import { candidateRefFor } from './candidate-refs.js';
 import { parsePlayerStatsResult, type ToolInvocation } from './tool-evidence.js';
 
 /** A retrieved methodology passage, as stored when cited. */
@@ -101,7 +102,7 @@ export function validateAgentAssessment(input: {
     }
 
     const results = input.invocations
-      .filter((i) => i.toolName === 'get_player_stats' && i.status === 'ok' && isPlayerInput(i.input, candidate.playerId))
+      .filter((i) => i.toolName === 'get_player_stats' && i.status === 'ok' && isPlayerInput(i.input, candidate.playerId, candidateRefFor(engine.rank)))
       .map((i) => parsePlayerStatsResult(i.resultText));
     const source = results.find((r) => r !== undefined);
     if (source === undefined) {
@@ -200,6 +201,9 @@ export function computeComparisons(shortlist: readonly EngineCandidate[]): Measu
   );
 }
 
-function isPlayerInput(input: unknown, playerId: string): boolean {
-  return typeof input === 'object' && input !== null && (input as { playerId?: unknown }).playerId === playerId;
+/** A call on this candidate: its canonical id, or its short reference (Prompt 25D). The reference resolves to the id before the server is called. */
+function isPlayerInput(input: unknown, playerId: string, ref: string): boolean {
+  if (typeof input !== 'object' || input === null) return false;
+  const value = (input as { playerId?: unknown }).playerId;
+  return value === playerId || value === ref;
 }
