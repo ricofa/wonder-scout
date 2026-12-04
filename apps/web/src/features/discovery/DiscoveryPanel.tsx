@@ -40,6 +40,14 @@ const FAMILY_LABEL: Record<NinePositionFamily, string> = {
 
 const PRESETS = [450, 900, 1350] as const;
 
+const INPUT_CLASS =
+  'rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+const SOURCE_LABEL: Record<'provider-data' | 'synthetic-fixture', string> = {
+  'provider-data': 'Provider data (not validated for scoring)',
+  'synthetic-fixture': 'Synthetic demo data',
+};
+
 type MinutesChoice = { kind: 'preset'; value: (typeof PRESETS)[number] } | { kind: 'custom'; value: number };
 
 const PROVENANCE_TEXT: Record<DiscoveryResult['dataProvenance'], string> = {
@@ -98,7 +106,14 @@ export function DiscoveryPanel() {
   }
 
   const discovery = catalog.data.discovery;
-  const selected = discovery.seasons.find((s) => s.season === (season ?? discovery.seasons.find((x) => x.available)?.season));
+  // Default to real provider data when a season offers it; otherwise the first available season, which the banner labels as synthetic.
+  const defaultSeason = (
+    discovery.seasons.find((s) => s.available && s.snapshot?.provenance === 'provider-data') ??
+    discovery.seasons.find((s) => s.available)
+  )?.season;
+  const selected = discovery.seasons.find((s) => s.season === (season ?? defaultSeason));
+  const selectedSnapshot = selected?.snapshot ?? null;
+  const isSynthetic = selectedSnapshot?.provenance === 'synthetic-fixture';
 
   function toggleFamily(family: NinePositionFamily) {
     setFamilies((current) => (current.includes(family) ? current.filter((f) => f !== family) : [...current, family]));
@@ -147,9 +162,45 @@ export function DiscoveryPanel() {
       <div>
         <h2 id="discovery-heading" className="text-lg font-semibold">Discover by position</h2>
         <p className="text-sm text-muted-foreground">
-          Lists players by position. No role score is applied. Find players saves nothing; an AI assessment saves one discovery run.
+          Lists players by position. No role score is applied. Find players saves nothing. An AI assessment saves one
+          discovery run and makes at most one model call.
         </p>
       </div>
+
+      {isSynthetic ? (
+        <Alert tone="info">
+          <strong className="font-semibold">Synthetic demo data — not real player statistics.</strong> Results come from
+          generated demo players.
+        </Alert>
+      ) : null}
+
+      {selected === undefined || selectedSnapshot === null ? (
+        <Alert tone="info">
+          No season has available data for position discovery, so nothing can be listed or assessed. Nothing is shown from
+          other data sources.
+        </Alert>
+      ) : (
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-md border border-border bg-muted/40 p-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <dt className="text-xs text-muted-foreground">Data source</dt>
+            <dd className="font-medium">{SOURCE_LABEL[selectedSnapshot.provenance]}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Season</dt>
+            <dd className="font-medium">{selected.label}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Data as of</dt>
+            <dd className="font-medium">{selectedSnapshot.dataAsOf}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Availability</dt>
+            <dd className={selected.available ? 'font-medium' : 'font-medium text-error'}>
+              {selected.available ? 'Available' : 'Unavailable'}: {selected.reason}
+            </dd>
+          </div>
+        </dl>
+      )}
 
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium">Season</legend>
@@ -208,7 +259,7 @@ export function DiscoveryPanel() {
               type="number"
               min={0}
               max={discovery.customMinutesMax}
-              className="w-28 rounded border px-2 py-1"
+              className={`w-28 ${INPUT_CLASS}`}
               value={minutes.value}
               onChange={(e) => setMinutes({ kind: 'custom', value: Number(e.target.value) })}
             />
@@ -219,11 +270,11 @@ export function DiscoveryPanel() {
       <div className="flex flex-wrap items-end gap-3 text-sm">
         <label className="flex flex-col">
           Min age
-          <input type="number" min={16} max={25} className="w-24 rounded border px-2 py-1" value={ageMin} onChange={(e) => setAgeMin(Number(e.target.value))} />
+          <input type="number" min={16} max={25} className={`w-24 ${INPUT_CLASS}`} value={ageMin} onChange={(e) => setAgeMin(Number(e.target.value))} />
         </label>
         <label className="flex flex-col">
           Max age
-          <input type="number" min={16} max={25} className="w-24 rounded border px-2 py-1" value={ageMax} onChange={(e) => setAgeMax(Number(e.target.value))} />
+          <input type="number" min={16} max={25} className={`w-24 ${INPUT_CLASS}`} value={ageMax} onChange={(e) => setAgeMax(Number(e.target.value))} />
         </label>
         <Button type="button" onClick={submit} disabled={mutation.isPending || families.length === 0}>
           {mutation.isPending ? 'Searching…' : 'Find players'}
@@ -236,7 +287,7 @@ export function DiscoveryPanel() {
         </label>
         <textarea
           id="discovery-brief"
-          className="w-full rounded border px-2 py-1"
+          className={`w-full ${INPUT_CLASS}`}
           rows={3}
           value={brief}
           onChange={(e) => setBrief(e.target.value)}

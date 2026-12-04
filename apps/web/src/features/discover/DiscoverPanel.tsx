@@ -78,14 +78,14 @@ export function DiscoverPanel() {
   const catalogQuery = useCatalogQuery();
 
   return (
-    <section aria-labelledby="discover-heading" className="mx-auto flex max-w-6xl flex-col gap-6">
+    <section aria-labelledby="tactical-heading" className="flex flex-col gap-6">
       <div>
-        <h1 id="discover-heading" className="text-[1.75rem] font-semibold leading-9 tracking-tight">
-          Discover talent.
-        </h1>
+        <h2 id="tactical-heading" className="text-lg font-semibold leading-7">
+          Tactical scouting
+        </h2>
         <p className="mt-1 text-sm leading-[22px] text-muted-foreground">
-          Describe the young player you are looking for. WonderScout ranks candidates on measured evidence and explains
-          the result.
+          Legacy role scoring. Describe the young player you are looking for; WonderScout ranks candidates for a tactical
+          role on synthetic demo data only.
         </p>
       </div>
 
@@ -93,12 +93,13 @@ export function DiscoverPanel() {
         <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info" />
         <p>
           <strong className="font-semibold">Synthetic demo data — not real player statistics.</strong>{' '}
-          Every player and figure in WonderScout's demo is generated for testing.
+          Tactical scouting only runs on generated demo players. It never uses provider data.
         </p>
       </Alert>
 
       <p className="text-sm text-muted-foreground">
-        League: <span className="font-medium text-foreground">Premier League</span> (fixed for this demo).
+        Data source: <span className="font-medium text-foreground">Synthetic demo</span>. League:{' '}
+        <span className="font-medium text-foreground">Premier League</span> (fixed for this demo).
       </p>
 
       {catalogQuery.isPending ? (
@@ -365,7 +366,7 @@ function DiscoverForm({ catalog, defaults }: DiscoverFormProps) {
               </p>
               <p id="discover-run-note" className="text-xs text-muted-foreground">
                 {runnable
-                  ? 'Starting an investigation runs the scouting engine and an AI assessment.'
+                  ? 'Starting an investigation runs the scouting engine, then an AI assessment that calls a model.'
                   : 'Choose an available season and role to start an investigation.'}
               </p>
             </div>

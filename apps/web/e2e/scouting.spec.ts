@@ -21,6 +21,14 @@ const BRIEF = 'A quick inside forward who creates chances.';
 const CHUNK_ID = 'a'.repeat(64);
 
 const catalog = {
+  // Required by the strict catalog contract. No position-discovery season here: these tests use the tactical mode.
+  discovery: {
+    families: ['GK', 'CB', 'FB', 'DMF', 'CMF', 'AMF', 'RWF', 'LWF', 'FW'],
+    minutesPresets: [450, 900, 1350],
+    defaultMinutes: 900,
+    customMinutesMax: 10000,
+    seasons: [],
+  },
   ageBounds: { min: 16, max: 25, defaultMin: 18, defaultMax: 23 },
   candidateLimits: [3, 4, 5],
   briefBounds: { min: 10, max: 300 },
@@ -374,6 +382,7 @@ test.describe('Discover', () => {
   test('is built from the catalog and keeps Run disabled until the brief is valid', async ({ page }) => {
     await signIn(page, { posts: [], statuses: [] });
     await page.goto('/discover');
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
 
     await expect(page.getByRole('heading', { name: 'Discover talent.' })).toBeVisible();
     await expect(page.getByText('Synthetic demo data — not real player statistics.')).toBeVisible();
@@ -392,6 +401,7 @@ test.describe('Discover', () => {
     const state: ApiState = { posts: [], statuses: [runStatus(completedRun, 'stored', validatedAssessment)] };
     await signIn(page, state);
     await page.goto('/discover');
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
 
     await page.getByLabel('Scouting brief').fill(BRIEF);
     await page.getByRole('button', { name: 'Run scouting' }).dblclick();
@@ -409,6 +419,7 @@ test.describe('Discover', () => {
     };
     await signIn(page, state);
     await page.goto('/discover');
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
 
     await page.getByLabel('Scouting brief').fill(BRIEF);
     await page.getByRole('button', { name: 'Run scouting' }).click();

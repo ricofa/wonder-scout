@@ -96,7 +96,7 @@ afterEach(() => {
 describe('DiscoverPanel', () => {
   it('states clearly that the data is synthetic', async () => {
     renderPanel();
-    expect(screen.getByRole('heading', { name: 'Discover talent.' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Tactical scouting' })).toBeInTheDocument();
     expect(screen.getByText('Synthetic demo data — not real player statistics.')).toBeInTheDocument();
   });
 

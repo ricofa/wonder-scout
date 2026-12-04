@@ -42,14 +42,17 @@ let bodies: unknown[] = [];
 let assessmentBodies: unknown[] = [];
 /** The assessment route's answer for the next call: a validated result, or a 503 when the feature is off. */
 let assessmentReply: 'validated' | 'disabled' = 'validated';
+/** The catalog the next call returns. Tests replace it to cover other snapshots. */
+let catalogBody: CatalogResponse = catalog;
 
 beforeEach(() => {
   bodies = [];
   assessmentBodies = [];
   assessmentReply = 'validated';
+  catalogBody = catalog;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url.includes('/api/scouting/catalog')) return json(catalog);
+    if (url.includes('/api/scouting/catalog')) return json(catalogBody);
     if (url.includes('/api/scouting/discovery/assessments') && init?.method === 'POST') {
       assessmentBodies.push(JSON.parse(String(init.body)));
       if (assessmentReply === 'disabled') {
@@ -142,6 +145,44 @@ describe('DiscoveryPanel (position-first)', () => {
   it('keeps the assessment button disabled until a position is chosen', async () => {
     renderPanel();
     expect(await screen.findByRole('button', { name: 'Run AI assessment' })).toBeDisabled();
+  });
+
+  it('defaults to provider data, shows its source and date, and shows no synthetic banner', async () => {
+    renderPanel();
+    expect(await screen.findByText('Provider data (not validated for scoring)')).toBeInTheDocument();
+    expect(screen.getByText('2026-05-31')).toBeInTheDocument();
+    expect(screen.queryByText(/Synthetic demo data — not real player statistics/)).not.toBeInTheDocument();
+  });
+
+  it('shows the synthetic banner only when the selected snapshot is synthetic', async () => {
+    catalogBody = {
+      ...catalog,
+      discovery: {
+        ...catalog.discovery,
+        seasons: [{ ...catalog.discovery.seasons[0]!, season: '2024-25', label: '2024/25', snapshot: { snapshotId: SNAPSHOT_ID, dataAsOf: '2025-05-31', provenance: 'synthetic-fixture' } }],
+      },
+    };
+    renderPanel();
+    expect(await screen.findByText(/Synthetic demo data — not real player statistics/)).toBeInTheDocument();
+    expect(screen.getByText('Synthetic demo data')).toBeInTheDocument();
+  });
+
+  it('never falls back to another source: with no available season it sends nothing and says so', async () => {
+    const user = userEvent.setup();
+    catalogBody = {
+      ...catalog,
+      discovery: {
+        ...catalog.discovery,
+        seasons: [{ ...catalog.discovery.seasons[0]!, snapshot: null, available: false, reasonCode: 'no_active_snapshot', reason: 'No active snapshot.' }],
+      },
+    };
+    renderPanel();
+    expect(await screen.findByText(/No season has available data for position discovery/)).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /Attacking midfielder/ }));
+    await user.click(screen.getByRole('button', { name: 'Find players' }));
+    expect(await screen.findByText('Choose a season with available data.')).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+    expect(assessmentBodies).toHaveLength(0);
   });
 
   it('shows a disabled-feature message and does not retry the paid call', async () => {

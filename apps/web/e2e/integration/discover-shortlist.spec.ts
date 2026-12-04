@@ -132,6 +132,7 @@ test.describe.configure({ mode: 'serial' });
 test.describe('Discover with the actual catalog', () => {
   test('offers only the roles and seasons the server supports, with thresholds from the server', async ({ page }) => {
     await registerThroughUi(page, newAccount());
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
 
     const role = page.getByLabel('Role');
     await expect(role.getByRole('option', { name: ROLE_PLAYMAKER })).toBeEnabled();
@@ -158,6 +159,7 @@ test.describe('Investigation lifecycle against the harness', () => {
   test('a completed investigation shows persisted candidates, measured evidence and a validated assessment', async ({ page }) => {
     owner = newAccount();
     await registerThroughUi(page, owner);
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
 
     const before = await harnessStats();
     runId = await runFromDiscover(page, ROLE_PLAYMAKER, 'Integration: creative playmakers who create chances for teammates.');
@@ -211,6 +213,7 @@ test.describe('Investigation lifecycle against the harness', () => {
 test.describe('Duplicate submission and recovery', () => {
   test('a double click on Run scouting creates exactly one investigation', async ({ page }) => {
     await registerThroughUi(page, newAccount());
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
     await page.getByLabel('Role').selectOption({ label: ROLE_PLAYMAKER });
     await page.getByLabel('Scouting brief').fill('Integration: double click must not duplicate the run.');
 
@@ -229,6 +232,7 @@ test.describe('Duplicate submission and recovery', () => {
 
   test('a lost submission response recovers the persisted run without a second run or model call', async ({ page }) => {
     await registerThroughUi(page, newAccount());
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
     const brief = `Integration: lost response ${randomUUID().slice(0, 8)} must reuse its own run.`;
 
     // Fault injection: the request reaches the real API, which persists the run. The reply is then dropped, so the
@@ -268,6 +272,7 @@ test.describe('Duplicate submission and recovery', () => {
 test.describe('Honest outcomes', () => {
   test('insufficient evidence is shown as a genuine result, with the engine reason and no model call', async ({ page }) => {
     await registerThroughUi(page, newAccount());
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
     // The Discover form does not expose a minimum-minutes threshold. This run is created through the API with a value
     // no player can meet, so the engine itself reports insufficient evidence. The page then only displays the result.
     const payload = await submitPayload(page.request, { minMinutes: 9000, brief: 'Integration: impossible minutes threshold.' });
@@ -286,6 +291,7 @@ test.describe('Honest outcomes', () => {
 
   test('an unsupported season or invalid age range is refused and creates no run or model call', async ({ page }) => {
     await registerThroughUi(page, newAccount());
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
     const before = await harnessStats();
 
     const unsupportedSeason = await postRun(page.request, await submitPayload(page.request, { season: '2026-27' }));
@@ -301,6 +307,7 @@ test.describe('Honest outcomes', () => {
 
   test('an unregistered role is recorded as role_not_supported with no model call', async ({ page }) => {
     await registerThroughUi(page, newAccount());
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
     const before = await harnessStats();
 
     // The engine defines an unknown role as a real outcome, not a validation error. The run is persisted and completes
@@ -327,6 +334,7 @@ test.describe('Honest outcomes', () => {
 test.describe('Ownership boundaries', () => {
   test('another account cannot see or open this investigation', async ({ page, browser }) => {
     await registerThroughUi(page, newAccount());
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
     const runId = await runFromDiscover(page, ROLE_PLAYMAKER, 'Integration: ownership boundary check for another account.');
     await expect(table(page)).toBeVisible({ timeout: 60_000 });
 
@@ -362,6 +370,7 @@ test.describe('Integrated MVP journey', () => {
   test('Discover, Shortlist, Dossier, Compare, Watchlist and History work together with one scripted run', async ({ page }) => {
     const person = newAccount();
     await registerThroughUi(page, person);
+    await page.getByRole('tab', { name: 'Tactical scouting' }).click();
     await expect(page.getByText('Synthetic demo data — not real player statistics.')).toBeVisible();
 
     const before = await harnessStats();
