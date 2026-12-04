@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../client.js';
-import { dataSnapshots, playerSeasonStats, sourceRecords } from '../schema/index.js';
+import { dataSnapshots, playerExternalIds, playerSeasonStats, sourceRecords } from '../schema/index.js';
 import { one, required } from './util.js';
 
 export type DataSnapshot = typeof dataSnapshots.$inferSelect;
@@ -169,4 +169,16 @@ export async function listSourceRecords(
       ? eq(sourceRecords.snapshotId, input.snapshotId)
       : and(eq(sourceRecords.snapshotId, input.snapshotId), eq(sourceRecords.sourceFile, input.sourceFile));
   return db.select().from(sourceRecords).where(where);
+}
+
+/** External identifiers of the given players in one season. Used to cite each player's identity-context record. */
+export async function listExternalIdsForPlayers(
+  db: Db,
+  input: { seasonId: string; playerIds: readonly string[] },
+): Promise<{ playerId: string; externalId: string; sourceNamespace: string }[]> {
+  if (input.playerIds.length === 0) return [];
+  return db
+    .select({ playerId: playerExternalIds.playerId, externalId: playerExternalIds.externalId, sourceNamespace: playerExternalIds.sourceNamespace })
+    .from(playerExternalIds)
+    .where(and(eq(playerExternalIds.seasonId, input.seasonId), inArray(playerExternalIds.playerId, [...input.playerIds])));
 }

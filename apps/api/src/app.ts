@@ -11,6 +11,7 @@ import {
   getAssessmentForPrincipal,
   getRunForPrincipal,
   getScoutingCatalog,
+  runDiscovery,
   getPlayerDossierForPrincipal,
   listSyntheticActiveSnapshots,
   getRunStatusForPrincipal,
@@ -254,6 +255,11 @@ export function createApp(options: AppOptions) {
 
   app.get('/api/scouting/catalog', requireSession, async (c) => {
     return ok(c, await getScoutingCatalog(db, principalOf(c)));
+  });
+
+  // Position-first discovery. Read-only: nothing is stored. Needs no role. Real data only with recorded activation.
+  app.post('/api/scouting/discovery', requireSession, async (c) => {
+    return ok(c, await runDiscovery(db, principalOf(c), await readJson(c)));
   });
 
   app.get('/api/scouting/runs', requireSession, async (c) => {

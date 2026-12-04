@@ -8,6 +8,8 @@ export const SYNTHETIC_URI_PREFIX = 'urn:wonderscout:synthetic:';
 
 /** Source file under which modal-position records are stored: one record per player and season. */
 export const POSITION_SOURCE_FILE = 'synthetic-positions';
+/** Source file of the identity-context records that carry a provider player's exact position. */
+export const IDENTITY_CONTEXT_FILE = 'source-identity-context';
 
 /** Row key of a position record: `position:<playerId>:<seasonCode>`. */
 export const POSITION_ROW_KEY_PATTERN =
@@ -27,3 +29,9 @@ export const SUPPORTED_SEASONS: readonly SeasonCode[] = ['2025-26', '2026-27'];
 export function isSeasonCode(value: string): value is SeasonCode {
   return (SUPPORTED_SEASONS as readonly string[]).includes(value);
 }
+
+/** The Gate B capability that lets real (provider) data be read for position-first discovery. */
+export const DISCOVERY_CAPABILITY = 'discovery';
+
+/** Provider match-level files. A provider season total is the sum of these rows, so it cites all of them. */
+export const PROVIDER_MATCH_FILES = ['player_match_stats.parquet'] as const;

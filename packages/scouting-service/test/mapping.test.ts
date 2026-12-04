@@ -145,6 +145,37 @@ describe('mapSnapshotToPlayerRecords', () => {
     expect(metricDefinitions.map((d) => d.metricKey)).toEqual(['assists', 'key_passes', 'minutes', 'shots']);
   });
 
+  it('accepts provider observations only for the approved namespace, labelled as provider data', () => {
+    const inputs = validInputs();
+    const open = inputs.observations.map((o) => ({ ...o, sourceNamespace: 'openplay' }));
+    const real = { ...inputs, observations: open };
+    const mapped = mapSnapshotToPlayerRecords(real, 'provider-data', { acceptedProviderNamespace: 'openplay' });
+    expect(mapped.players.every((p) => p.provenance === 'provider-data')).toBe(true);
+    expect(codeOf(() => mapSnapshotToPlayerRecords(real, 'provider-data'))).toBe('real_data_blocked');
+    expect(codeOf(() => mapSnapshotToPlayerRecords(real, 'provider-data', { acceptedProviderNamespace: 'fpl' }))).toBe('real_data_blocked');
+  });
+
+  it('reads a provider namespace only under provider provenance, never under synthetic provenance', () => {
+    const inputs = validInputs();
+    const open = { ...inputs, observations: inputs.observations.map((o) => ({ ...o, sourceNamespace: 'openplay' })) };
+    expect(codeOf(() => mapSnapshotToPlayerRecords(open, 'synthetic-fixture', { acceptedProviderNamespace: 'openplay' }))).toBe('real_data_blocked');
+  });
+
+  it('leaves provider players without a position out of the mapped set, but still fails synthetic snapshots', () => {
+    const inputs = validInputs();
+    const noPosition = { ...inputs, positionRecords: inputs.positionRecords.slice(1) };
+    expect(codeOf(() => mapSnapshotToPlayerRecords(noPosition))).toBe('snapshot_inconsistent');
+    const open = { ...noPosition, observations: noPosition.observations.map((o) => ({ ...o, sourceNamespace: 'openplay' })) };
+    const mapped = mapSnapshotToPlayerRecords(open, 'provider-data', { acceptedProviderNamespace: 'openplay' });
+    expect(mapped.players.length).toBe(inputs.statRows.length - 1);
+  });
+
+  it('refuses mixed provider namespaces even when one of them is approved', () => {
+    const inputs = validInputs();
+    const mixed = { ...inputs, observations: inputs.observations.map((o, i) => ({ ...o, sourceNamespace: i === 0 ? 'fpl' : 'openplay' })) };
+    expect(codeOf(() => mapSnapshotToPlayerRecords(mixed, 'provider-data', { acceptedProviderNamespace: 'openplay' }))).toBe('real_data_blocked');
+  });
+
   it('refuses observations outside the synthetic namespace as real-data input', () => {
     const inputs = validInputs();
     inputs.observations[0] = { ...(inputs.observations[0] as ObservationInput), sourceNamespace: 'openplay-real' };

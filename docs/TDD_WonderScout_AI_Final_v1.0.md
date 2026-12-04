@@ -1017,3 +1017,20 @@ Technical alternatives that **do not** alter approved outcomes (e.g., choosing a
 - **Guarded activation.** `activateSnapshot` (`packages/db/src/ingestion/activation.ts`) moves a `staging` or `validated` snapshot to `active` only when: the permission carries the `activation` scope; the permission is bound to the snapshot's manifest checksum (the checksum covers the source name); and the B3 identity review, B4 metric validation and methodology gates are recorded. It runs in a transaction with a row lock. Activation does not depend on whether any player is currently eligible.
 - **Discovery.** Brief-level minimum minutes is a requirement that is not yet implemented. Scoring keeps the 900-minute floor, minimum 20 peers, and unchanged weights. Tactical scoring is optional and is not a discovery precondition. The configurable default is not yet set in code.
 - **Open items.** Real-data catalog path is not yet wired (only synthetic snapshots are listed). Discovery-minutes configuration is not implemented. See TECHNICAL_DEBT.md.
+
+## Amendment B (Prompt 23I-D, 2026-12-04): discovery minutes, activation evidence, capability guard
+
+- **Shared contract** (`packages/shared/src/discovery.ts`): `NINE_POSITION_FAMILIES`, `FAMILY_EXACT_LABELS` (inverse of the db `positionFamily` mapping), `MINUTES_PRESETS` [450, 900, 1350], `DEFAULT_DISCOVERY_MINUTES` 900, `CUSTOM_MINUTES_MAX` 10,000, `DiscoveryRequestSchema` (strict; age 16–25; unique families).
+- **Engine** (`packages/scouting-engine/src/discovery.ts`): `discoverCandidates(players, query)` takes exact labels and no role. It applies the same `checkDob`/`checkMinutes` rules as scoring. Failed DOB or minutes checks abstain; age and minutes misses are exclusions.
+- **Activation evidence**: `data_snapshots.activation_evidence` (jsonb, nullable; migration 0009). `activateSnapshot` stores scopes, manifest checksum, reviewer, review date, evidence reference, the three gate flags, approved capabilities and `llmProcessingAuthorized`. It refuses `assessment` without LLM authorization and refuses an unknown capability.
+- **Service** (`packages/scouting-service`): `assertCapabilityPermitted` allows a registered synthetic source as before. Any other source needs permitted rights, evidence bound to the manifest checksum, and the requested capability (`discovery`). `loadValidatedSnapshot` takes an optional capability; scoring calls it without one and stays synthetic-only. `runDiscovery` is read-only and persists nothing.
+- **Still unchanged**: engine provenance stays `synthetic-fixture` (the mapper stamps every row), so real rows cannot yet be scored; the catalog lists synthetic snapshots only (TD-36).
+
+## Amendment C (Prompt 23I-E): catalog, API and UI contracts
+
+- `CatalogResponseSchema.discovery` (shared) carries families, minutes presets, default 900, custom max 10,000, and per-season snapshot references with tactical verdicts (`DiscoverySeasonSchema`).
+- `discoveryCatalogSection(db)` (scouting-service) selects the newest active snapshot per season that passes `assertCapabilityPermitted(..., 'discovery')`. It catches `real_data_blocked` and reports `capability_not_approved`. Synthetic snapshots report no tactical verdicts.
+- `runDiscovery` is read-only and uses `loadMappedSnapshot(db, id, 'discovery')`, so `dataProvenance` comes from the source: `synthetic-fixture` for registered synthetic sources, `provider-data` otherwise.
+- Route: `POST /api/scouting/discovery` (requireSession) parses the body with `DiscoveryRequestSchema` and returns `DiscoveryResultSchema`.
+- Activation: `activateSnapshot` and its gate types are exported from the `@wonderscout/db` root. The discovery-only path is covered by `packages/scouting-service/test/real-discovery.test.ts`.
+- Unchanged: `evaluateScouting` still rejects non-synthetic records, and scoring for real snapshots stays blocked.

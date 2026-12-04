@@ -81,3 +81,4 @@ export {
   type DeepScoutResult,
   type DeepScoutSource,
 } from './deep-scout.js';
+export * from './discovery.js';

@@ -11,6 +11,13 @@ export const ENGINE_VERSION = '0.1.0';
 export const ENGINE_PROVENANCE = 'synthetic-fixture' as const;
 export type EngineProvenance = typeof ENGINE_PROVENANCE;
 
+/**
+ * Input provenance of a player record. Real provider rows keep their own label so they are never reported as synthetic.
+ * Scoring still accepts only `synthetic-fixture` (evaluateScouting enforces it). Discovery accepts both.
+ */
+export const PROVIDER_PROVENANCE = 'provider-data' as const;
+export type PlayerDataProvenance = typeof ENGINE_PROVENANCE | typeof PROVIDER_PROVENANCE;
+
 export type SeasonCode = '2025-26' | '2026-27';
 /** `synthetic` is the only source family accepted in this milestone (synthetic fixtures). */
 export type SourceId = 'openplay' | 'fpl' | 'synthetic';
@@ -41,7 +48,7 @@ export interface MetricInput {
 }
 
 export interface PlayerRecord {
-  readonly provenance: EngineProvenance;
+  readonly provenance: PlayerDataProvenance;
   /** Canonical, stable player identifier. Ties in ranking are broken by this value. */
   playerId: string;
   season: SeasonCode;

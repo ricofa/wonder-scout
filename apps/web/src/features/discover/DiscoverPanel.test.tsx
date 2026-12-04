@@ -16,6 +16,13 @@ vi.mock('@tanstack/react-router', () => ({
 const SNAPSHOT_ID = '3f6c2a1e-8b4d-4c9a-9e2f-1a2b3c4d5e70';
 
 const catalog: CatalogResponse = {
+  discovery: {
+    families: ['GK', 'CB', 'FB', 'DMF', 'CMF', 'AMF', 'RWF', 'LWF', 'FW'],
+    minutesPresets: [450, 900, 1350],
+    defaultMinutes: 900,
+    customMinutesMax: 10000,
+    seasons: [{ season: '2026-27', label: '2026/27', snapshot: null, available: false, reasonCode: 'no_active_snapshot', reason: 'No active data for 2026/27.', tacticalScoring: [] }],
+  },
   ageBounds: { min: 16, max: 25, defaultMin: 18, defaultMax: 23 },
   candidateLimits: [3, 4, 5],
   briefBounds: { min: 10, max: 300 },

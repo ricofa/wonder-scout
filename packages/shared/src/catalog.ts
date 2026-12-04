@@ -13,6 +13,8 @@ export const AVAILABILITY_REASON_CODES = [
   'no_active_snapshot',
   'insufficient_coverage',
   'not_validated_for_real_data',
+  'capability_not_approved',
+  'scoring_not_enabled_for_real_data',
 ] as const;
 export type AvailabilityReasonCode = (typeof AVAILABILITY_REASON_CODES)[number];
 
@@ -56,7 +58,36 @@ export const RoleCatalogSchema = z.strictObject({
   availability: z.array(RoleAvailabilitySchema),
 });
 
+/** Source label of a discoverable snapshot. Real rows are never reported as synthetic. */
+export const DATA_PROVENANCE_LABELS = ['synthetic-fixture', 'provider-data'] as const;
+export type DataProvenanceLabel = (typeof DATA_PROVENANCE_LABELS)[number];
+
+export const DiscoverySeasonSchema = z.strictObject({
+  season: z.string(),
+  label: z.string(),
+  /** The newest active snapshot the discovery capability permits for this season. Null when none qualifies. */
+  snapshot: z.strictObject({
+    snapshotId: z.uuid(),
+    dataAsOf: z.iso.date(),
+    provenance: z.enum(DATA_PROVENANCE_LABELS),
+  }).nullable(),
+  available: z.boolean(),
+  reasonCode: z.enum(AVAILABILITY_REASON_CODES),
+  reason: z.string(),
+  /** Tactical scoring verdicts for a provider snapshot. Empty for synthetic fixtures (scored as before). */
+  tacticalScoring: z.array(
+    z.strictObject({ roleId: z.string(), available: z.boolean(), reasonCode: z.enum(AVAILABILITY_REASON_CODES), reason: z.string() }),
+  ),
+});
+
 export const CatalogResponseSchema = z.strictObject({
+  discovery: z.strictObject({
+    families: z.array(z.string()),
+    minutesPresets: z.array(z.int()),
+    defaultMinutes: z.int(),
+    customMinutesMax: z.int(),
+    seasons: z.array(DiscoverySeasonSchema),
+  }),
   ageBounds: z.strictObject({
     min: z.literal(AGE_MIN_BOUND),
     max: z.literal(AGE_MAX_BOUND),

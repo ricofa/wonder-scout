@@ -1,4 +1,4 @@
-import { findSeasonByCode, type Db } from '@wonderscout/db';
+import { findSeasonByCode, listSnapshotsByStatus, type Db } from '@wonderscout/db';
 import {
   AGE_DEFAULT_MAX,
   AGE_DEFAULT_MIN,
@@ -7,6 +7,10 @@ import {
   BRIEF_MAX_LENGTH,
   BRIEF_MIN_LENGTH,
   CANDIDATE_LIMITS,
+  CUSTOM_MINUTES_MAX,
+  DEFAULT_DISCOVERY_MINUTES,
+  MINUTES_PRESETS,
+  NINE_POSITION_FAMILIES,
   type AvailabilityReasonCode,
   type CatalogResponse,
   type RoleCatalog,
@@ -17,9 +21,13 @@ import {
   type RoleDefinition,
   type SeasonCode,
 } from '@wonderscout/scouting-engine';
+import { ENGINE_PROVENANCE, PROVIDER_PROVENANCE, type PlayerDataProvenance } from '@wonderscout/scouting-engine';
 import { requirePrincipal, type ScoutingContext } from './context.js';
+import { ScoutingServiceError } from './errors.js';
+import { recordedCapabilities, isRegisteredSynthetic } from './guards.js';
+import { DISCOVERY_CAPABILITY } from './discovery.js';
 import { SUPPORTED_SEASONS } from './constants.js';
-import { listSyntheticActiveSnapshots, loadMappedSnapshot } from './read-model.js';
+import { listSyntheticActiveSnapshots, loadMappedSnapshot, loadValidatedSnapshot } from './read-model.js';
 
 /**
  * The Discover catalog. Everything a user can pick is derived here from the role registry, the active synthetic
@@ -114,6 +122,7 @@ export async function getScoutingCatalog(db: Db, ctx: ScoutingContext): Promise<
     .map(([code, roleIds]) => ({ code, roleIds }));
 
   return {
+    discovery: await discoveryCatalogSection(db),
     ageBounds: { min: AGE_MIN_BOUND, max: AGE_MAX_BOUND, defaultMin: AGE_DEFAULT_MIN, defaultMax: AGE_DEFAULT_MAX },
     candidateLimits: [...CANDIDATE_LIMITS],
     briefBounds: { min: BRIEF_MIN_LENGTH, max: BRIEF_MAX_LENGTH },
@@ -146,6 +155,97 @@ async function availabilityVerdict(
     return { available: false, reasonCode: 'insufficient_coverage', reason: `${role.label} has no coverage check result.` };
   }
   return verdict;
+}
+
+/**
+ * Tactical scoring verdict for a provider-data snapshot. Two gates apply in order: the role's real-data status
+ * (`realDataGate`), then the recorded `tactical-scoring:<role>` approval. Even when both pass, scoring real provider
+ * data is not enabled in this release (engine contract v1.0.0 accepts synthetic fixtures for scoring only).
+ */
+export function tacticalVerdictForProvider(
+  role: RoleDefinition,
+  approvedCapabilities: readonly string[],
+): AvailabilityVerdict {
+  const realGate = realDataGate(role, 'real');
+  if (realGate !== undefined) return realGate;
+  if (!approvedCapabilities.includes(`tactical-scoring:${role.id}`)) {
+    return {
+      available: false,
+      reasonCode: 'capability_not_approved',
+      reason: `Tactical scoring for ${role.label} is not approved for this data.`,
+    };
+  }
+  return {
+    available: false,
+    reasonCode: 'scoring_not_enabled_for_real_data',
+    reason: `Scoring real provider data is not enabled in this release (${role.label}).`,
+  };
+}
+
+/**
+ * Discovery section of the catalog. For each supported season it names the newest active snapshot that the
+ * `discovery` capability permits. Synthetic fixtures qualify as before. A provider snapshot qualifies only with recorded
+ * activation for discovery. Real rows are labelled `provider-data` and never shown as synthetic.
+ */
+export async function discoveryCatalogSection(db: Db): Promise<CatalogResponse['discovery']> {
+  const seasons: CatalogResponse['discovery']['seasons'] = [];
+  for (const code of SUPPORTED_SEASONS) {
+    const season = await findSeasonByCode(db, code);
+    const label = seasonLabel(code);
+    const active = season ? (await listSnapshotsByStatus(db, 'active')).filter((s) => s.seasonId === season.id) : [];
+    let chosen: Awaited<ReturnType<typeof loadValidatedSnapshot>> | undefined;
+    let blockedByCapability = false;
+    for (const snapshot of active) {
+      try {
+        chosen = await loadValidatedSnapshot(db, snapshot.id, DISCOVERY_CAPABILITY);
+        break;
+      } catch (error) {
+        if (error instanceof ScoutingServiceError && error.code === 'real_data_blocked') {
+          blockedByCapability = true;
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (chosen === undefined) {
+      seasons.push({
+        season: code,
+        label,
+        snapshot: null,
+        available: false,
+        reasonCode: blockedByCapability ? 'capability_not_approved' : 'no_active_snapshot',
+        reason: blockedByCapability
+          ? `Real data is not approved for discovery for ${label}.`
+          : `No active data for ${label}.`,
+        tacticalScoring: [],
+      });
+      continue;
+    }
+    const isSynthetic = isRegisteredSynthetic(chosen.source);
+    const provenance: PlayerDataProvenance = isSynthetic ? ENGINE_PROVENANCE : PROVIDER_PROVENANCE;
+    const approved = recordedCapabilities(chosen.snapshot) ?? [];
+    seasons.push({
+      season: code,
+      label,
+      snapshot: { snapshotId: chosen.snapshot.id, dataAsOf: chosen.snapshot.dataAsOf, provenance },
+      available: true,
+      reasonCode: 'available',
+      reason: `Discovery can run on ${label}.`,
+      tacticalScoring: isSynthetic
+        ? []
+        : ROLE_REGISTRY.filter((role) => role.status !== 'disabled').map((role) => {
+            const verdict = tacticalVerdictForProvider(role, approved);
+            return { roleId: role.id, available: verdict.available, reasonCode: verdict.reasonCode, reason: verdict.reason };
+          }),
+    });
+  }
+  return {
+    families: [...NINE_POSITION_FAMILIES],
+    minutesPresets: [...MINUTES_PRESETS],
+    defaultMinutes: DEFAULT_DISCOVERY_MINUTES,
+    customMinutesMax: CUSTOM_MINUTES_MAX,
+    seasons,
+  };
 }
 
 /**

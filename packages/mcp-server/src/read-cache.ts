@@ -1,4 +1,5 @@
 import {
+  dataProvenanceFor,
   loadSnapshotInputs,
   loadValidatedSnapshot,
   mapSnapshotToPlayerRecords,
@@ -7,7 +8,7 @@ import {
 } from '@wonderscout/scouting-service';
 import type { Db } from '@wonderscout/db';
 
-type Mapped = Pick<LoadedSnapshot, 'inputs' | 'mapped'>;
+type Mapped = Pick<LoadedSnapshot, 'inputs' | 'mapped' | 'dataProvenance'>;
 
 /**
  * Loads validated snapshots for the read tools. Every call re-runs the boundary guards, so status and source are
@@ -32,7 +33,8 @@ export class SnapshotReadCache {
   }
 
   private async mapSnapshot(validated: ValidatedSnapshot): Promise<Mapped> {
-    const inputs = await loadSnapshotInputs(this.db, validated.snapshot, validated.seasonCode);
-    return { inputs, mapped: mapSnapshotToPlayerRecords(inputs) };
+    const dataProvenance = dataProvenanceFor(validated.source);
+    const inputs = await loadSnapshotInputs(this.db, validated.snapshot, validated.seasonCode, dataProvenance);
+    return { inputs, mapped: mapSnapshotToPlayerRecords(inputs, dataProvenance), dataProvenance };
   }
 }
