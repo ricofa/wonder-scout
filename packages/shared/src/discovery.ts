@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BRIEF_MAX_LENGTH, BRIEF_MIN_LENGTH } from './scouting-request.js';
 
 /**
  * Position-first discovery contract (Prompt 23I). Players are selected by nine position families. Family membership
@@ -57,6 +58,17 @@ export const DiscoveryRequestSchema = z
   .refine((r) => new Set(r.families).size === r.families.length, { message: 'families must be unique', path: ['families'] });
 
 export type DiscoveryRequest = z.infer<typeof DiscoveryRequestSchema>;
+
+/**
+ * Discovery-based AI assessment request (Prompt 24C). The discovery selection plus the user's brief. The brief is user
+ * text: it is only a query term and a prompt field, never a filter or a score.
+ */
+export const DiscoveryAssessmentRequestSchema = z.strictObject({
+  discovery: DiscoveryRequestSchema,
+  brief: z.string().trim().min(BRIEF_MIN_LENGTH).max(BRIEF_MAX_LENGTH),
+});
+
+export type DiscoveryAssessmentRequest = z.infer<typeof DiscoveryAssessmentRequestSchema>;
 
 /** Response contract of POST /api/scouting/discovery. Read-only: nothing is persisted. */
 export const DiscoveryResultSchema = z.strictObject({

@@ -12,7 +12,9 @@ import {
   createStdioMcpConnector,
   createTavilyMcpConnector,
   type DeepScoutInput,
+  runDiscoveryAssessment,
   runScoutingWorkflow,
+  type ScoutingWorkflowDeps,
   WorkflowError,
   type LensTelemetry,
   type WorkflowOptions,
@@ -50,28 +52,35 @@ export interface RunnerOptions {
   maxTurns?: number;
 }
 
+/** The workflow dependencies for one principal. The MCP connector is bound to that principal, never to the body. */
+function workflowDepsFor(options: RunnerOptions, ctx: ScoutingContext): ScoutingWorkflowDeps {
+  return {
+    db: options.db,
+    model: options.model,
+    methodology: options.methodology,
+    knowledgeBaseVersion: KNOWLEDGE_BASE_VERSION,
+    maxTokens: options.maxTokens ?? PRODUCTION_MAX_TOKENS,
+    maxTurns: options.maxTurns ?? PRODUCTION_MAX_TURNS,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
+    connectMcp: createStdioMcpConnector({
+      entryPath: options.mcpEntryPath ?? MCP_ENTRY_PATH,
+      databaseUrl: options.databaseUrl,
+      principalId: ctx.userId,
+    }),
+  };
+}
+
 export function createScoutingRunner(options: RunnerOptions): ScoutingRunner {
+  return (ctx, input, workflowOptions) => runScoutingWorkflow(workflowDepsFor(options, ctx), ctx, input, workflowOptions);
+}
+
+/** Discovery-based AI assessment (Prompt 24C). Each call is one new discovery run and at most one paid Agent run. */
+export type DiscoveryAssessmentRunner = (ctx: ScoutingContext, input: unknown, options: WorkflowOptions) => Promise<WorkflowResult>;
+
+export function createDiscoveryAssessmentRunner(options: RunnerOptions): DiscoveryAssessmentRunner {
   return (ctx, input, workflowOptions) =>
-    runScoutingWorkflow(
-      {
-        db: options.db,
-        model: options.model,
-        methodology: options.methodology,
-        knowledgeBaseVersion: KNOWLEDGE_BASE_VERSION,
-        maxTokens: options.maxTokens ?? PRODUCTION_MAX_TOKENS,
-        maxTurns: options.maxTurns ?? PRODUCTION_MAX_TURNS,
-        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
-        ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
-        connectMcp: createStdioMcpConnector({
-          entryPath: options.mcpEntryPath ?? MCP_ENTRY_PATH,
-          databaseUrl: options.databaseUrl,
-          principalId: ctx.userId,
-        }),
-      },
-      ctx,
-      input,
-      workflowOptions,
-    );
+    runDiscoveryAssessment(workflowDepsFor(options, ctx), ctx, input, workflowOptions);
 }
 
 export interface AgentConfig {
@@ -97,6 +106,20 @@ export function telemetryFromConfig(lens: LensConfig | undefined): LensTelemetry
  * runner has no lexical default, so a missing retriever is a type error rather than a silent downgrade. Without a
  * configured model each request fails with `agent_unavailable` (503) instead of starting a run that cannot finish.
  */
+/** The configured model, or undefined when any setting is missing. */
+function configuredModel(agent: AgentConfig): CompletionModel | undefined {
+  const { openaiApiKey, openaiBaseUrl, openaiModelId } = agent;
+  if (openaiApiKey === undefined || openaiBaseUrl === undefined || openaiModelId === undefined) return undefined;
+  return new OpenAIClient({ apiKey: openaiApiKey, baseUrl: openaiBaseUrl }).completionModel({
+    modelId: openaiModelId,
+    api: 'chat',
+  });
+}
+
+const AGENT_UNAVAILABLE = () => {
+  throw new WorkflowError('agent_unavailable', 'the scouting agent is not configured');
+};
+
 export function createConfiguredRunner(
   db: Db,
   databaseUrl: string,
@@ -104,17 +127,27 @@ export function createConfiguredRunner(
   methodology: MethodologyRetriever,
   telemetry?: LensTelemetry,
 ): ScoutingRunner {
-  const { openaiApiKey, openaiBaseUrl, openaiModelId } = agent;
-  if (openaiApiKey === undefined || openaiBaseUrl === undefined || openaiModelId === undefined) {
-    return async () => {
-      throw new WorkflowError('agent_unavailable', 'the scouting agent is not configured');
-    };
-  }
-  const model = new OpenAIClient({ apiKey: openaiApiKey, baseUrl: openaiBaseUrl }).completionModel({
-    modelId: openaiModelId,
-    api: 'chat',
-  });
+  const model = configuredModel(agent);
+  if (model === undefined) return async () => AGENT_UNAVAILABLE();
   return createScoutingRunner({
+    db,
+    model,
+    databaseUrl,
+    methodology,
+    ...(telemetry === undefined ? {} : { telemetry }),
+  });
+}
+
+export function createConfiguredDiscoveryAssessmentRunner(
+  db: Db,
+  databaseUrl: string,
+  agent: AgentConfig,
+  methodology: MethodologyRetriever,
+  telemetry?: LensTelemetry,
+): DiscoveryAssessmentRunner {
+  const model = configuredModel(agent);
+  if (model === undefined) return async () => AGENT_UNAVAILABLE();
+  return createDiscoveryAssessmentRunner({
     db,
     model,
     databaseUrl,

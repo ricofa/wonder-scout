@@ -232,11 +232,11 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 ## TD-20 Narrative semantic grounding is not verified by any deterministic check
 
 - **Priority:** P2
-- **Status:** Open (deferred to the AI quality milestone)
+- **Status:** Partly resolved in Prompt 24 (numeric grounding only). Every number in a summary must now equal a returned reading, the engine per-90 value, the age or the rank (`numeric_unverified`). Semantic truth is still open. Stored-assessment re-checks do not yet apply the numeric rule.
 - **Target milestone:** AI quality milestone, after real-model revalidation with reviewable text
 - **Context:** The checks in TD-12 and TD-13 are word and structure rules. They cannot show that the remaining prose is true, well reasoned, or within the evidence.
 - **Remaining semantic risks (documented, not fixed in 18D):**
-  - Numerical claims in free text (for example "twice the rate" or "the top 10%") are not checked against the claim array; only the structured claims are checked.
+  - Resolved in Prompt 24: numbers in free text are checked against the evidence. Relational wording such as "twice the rate" is still not checked.
   - A paraphrase that avoids the listed words evades the rules ("out-produces", "outdoes", "ranks above" in a non-listed form).
   - Comparison words can appear in a valid sentence ("more than 900 minutes" is allowed; "than" elsewhere is refused). False refusals are possible.
   - Date-of-birth verification claims cannot be checked: the stored data has only an engine age.

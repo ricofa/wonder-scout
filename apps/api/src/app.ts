@@ -23,11 +23,11 @@ import {
   updateWatchlistNoteForPrincipal,
   type ScoutingContext,
 } from '@wonderscout/scouting-service';
-import { WorkflowRequestSchema } from '@wonderscout/scouting-workflow';
+import { DiscoveryAssessmentRequestSchema, WorkflowRequestSchema } from '@wonderscout/scouting-workflow';
 import type { Auth } from './auth.js';
 import { CLIENT_IP_HEADER, parseTrustedProxies, resolveClientIp, type TrustedProxies } from './client-ip.js';
 import { ApiError, toApiError } from './errors.js';
-import type { DeepScoutRunner, ScoutingRunner } from './runner.js';
+import type { DeepScoutRunner, DiscoveryAssessmentRunner, ScoutingRunner } from './runner.js';
 
 export interface LogEntry {
   requestId: string;
@@ -44,6 +44,8 @@ export interface AppOptions {
   runner: ScoutingRunner;
   /** Optional web research. Absent means the endpoint answers 503 `deep_scout_disabled`. */
   deepScout?: DeepScoutRunner | undefined;
+  /** Optional discovery-based AI assessment (Prompt 24C). Absent means the endpoint answers 503. */
+  discoveryAssessmentRunner?: DiscoveryAssessmentRunner | undefined;
   /** Exact origins allowed for CORS and for state-changing requests. Same list as Better Auth `trustedOrigins`. */
   trustedOrigins: readonly string[];
   log?: (entry: LogEntry) => void;
@@ -260,6 +262,17 @@ export function createApp(options: AppOptions) {
   // Position-first discovery. Read-only: nothing is stored. Needs no role. Real data only with recorded activation.
   app.post('/api/scouting/discovery', requireSession, async (c) => {
     return ok(c, await runDiscovery(db, principalOf(c), await readJson(c)));
+  });
+
+  // Discovery-based AI assessment (Prompt 24C). Synchronous: the response carries the stored result. Each accepted call
+  // creates a new discovery run and makes at most one paid Agent run; there is no automatic retry and no idempotency key.
+  app.post('/api/scouting/discovery/assessments', requireSession, async (c) => {
+    const run = options.discoveryAssessmentRunner;
+    if (run === undefined) {
+      throw new ApiError(503, 'discovery_assessment_disabled', 'discovery assessment is not enabled on this server');
+    }
+    const request = parseWith(DiscoveryAssessmentRequestSchema, await readJson(c));
+    return ok(c, await run(principalOf(c), request, {}));
   });
 
   app.get('/api/scouting/runs', requireSession, async (c) => {

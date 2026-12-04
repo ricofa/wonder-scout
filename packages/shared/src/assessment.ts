@@ -22,6 +22,7 @@ export const ABSTENTION_CODES = [
   'narrative_incomplete',
   'comparative_unverified',
   'unsupported_claim',
+  'numeric_unverified',
   'limitation_contradicts_evidence',
 ] as const;
 

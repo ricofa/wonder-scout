@@ -85,7 +85,8 @@ export function RunShortlistPage({ runId, selectedIds, onSelectedChange }: RunSh
   }
 
   if (!status) return null;
-  const role = roleById.get(status.run.roleId);
+  // A discovery run has no role: there is no role metric set to show.
+  const role = status.run.roleId === null ? undefined : roleById.get(status.run.roleId);
   const metricLabels = new Map((role?.metrics ?? []).map((metric) => [metric.key, metric.label]));
   const candidates: CandidateView[] = candidatesQuery.data ?? [];
   const criteria = status.run.criteria;

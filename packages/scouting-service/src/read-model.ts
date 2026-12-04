@@ -8,9 +8,15 @@ import {
   type Db,
 } from '@wonderscout/db';
 import { ENGINE_PROVENANCE, PROVIDER_PROVENANCE, type PlayerDataProvenance, type SeasonCode } from '@wonderscout/scouting-engine';
-import { DISCOVERY_CAPABILITY, isSeasonCode } from './constants.js';
+import { ASSESSMENT_CAPABILITY, DISCOVERY_CAPABILITY, isSeasonCode } from './constants.js';
 import { ScoutingServiceError } from './errors.js';
-import { assertCapabilityPermitted, assertSnapshotActive, assertSyntheticSource, isRegisteredSynthetic } from './guards.js';
+import {
+  assertApprovedPopulation,
+  assertCapabilityPermitted,
+  assertSnapshotActive,
+  assertSyntheticSource,
+  isRegisteredSynthetic,
+} from './guards.js';
 import { loadSnapshotInputs } from './loader.js';
 import { mapSnapshotToPlayerRecords, type MappedSnapshot, type SnapshotInputs } from './mapping.js';
 
@@ -75,11 +81,23 @@ export async function loadMappedSnapshot(db: Db, snapshotId: string, capability?
   const validated = await loadValidatedSnapshot(db, snapshotId, capability);
   const dataProvenance = dataProvenanceFor(validated.source);
   const inputs = await loadSnapshotInputs(db, validated.snapshot, validated.seasonCode, dataProvenance);
-  // The capability was checked by loadValidatedSnapshot. Only discovery on provider data may read a provider namespace.
+  // The capability was checked by loadValidatedSnapshot. Only discovery or assessment on provider data may read a provider namespace.
+  const providerReadCapability = capability === DISCOVERY_CAPABILITY || capability === ASSESSMENT_CAPABILITY;
   const acceptedProviderNamespace =
-    capability === DISCOVERY_CAPABILITY && dataProvenance === PROVIDER_PROVENANCE ? uniformNamespace(inputs.observations) : undefined;
+    providerReadCapability && dataProvenance === PROVIDER_PROVENANCE ? uniformNamespace(inputs.observations) : undefined;
   const mapped = mapSnapshotToPlayerRecords(inputs, dataProvenance, { acceptedProviderNamespace });
   return { ...validated, inputs, mapped, dataProvenance };
+}
+
+/**
+ * Guarded read for an Agent assessment (`assessment` capability). Fresh on every call: the verified-DOB population is
+ * re-checked against the approved population, so a late DOB change blocks the read rather than leaking into a model
+ * call. Synthetic snapshots pass unchanged. Tactical scoring is not reachable through this read.
+ */
+export async function loadAssessmentSnapshot(db: Db, snapshotId: string): Promise<LoadedSnapshot> {
+  const loaded = await loadMappedSnapshot(db, snapshotId, ASSESSMENT_CAPABILITY);
+  if (loaded.dataProvenance === PROVIDER_PROVENANCE) assertApprovedPopulation(loaded.snapshot, loaded.inputs.players);
+  return loaded;
 }
 
 /**

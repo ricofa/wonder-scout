@@ -1,5 +1,6 @@
 export {
   runScoutingWorkflow,
+  runDiscoveryAssessment,
   DEFAULT_AGENT_TIMEOUT_MS,
   RAG_TOP_K,
   DEFAULT_ATTEMPT_LEASE_MS,
@@ -9,9 +10,19 @@ export {
   type WorkflowOptions,
   type WorkflowResult,
 } from './workflow.js';
-export { createScoutingWorkflowAgent, buildAgentPrompt, INSTRUCTIONS, SCOUTING_WORKFLOW_AGENT_ID, type ScoutingWorkflowAgent } from './agent.js';
+export {
+  createScoutingWorkflowAgent,
+  buildAgentPrompt,
+  buildDiscoveryAgentPrompt,
+  DISCOVERY_INSTRUCTIONS,
+  INSTRUCTIONS,
+  SCOUTING_WORKFLOW_AGENT_ID,
+  type AssessmentKind,
+  type ScoutingWorkflowAgent,
+} from './agent.js';
 export {
   WorkflowRequestSchema,
+  DiscoveryAssessmentRequestSchema,
   AgentAssessmentSchema,
   AgentCandidateSchema,
   AgentClaimSchema,
@@ -21,6 +32,7 @@ export {
   METRIC_KEY_PATTERN,
   METHODOLOGY_REF_PATTERN,
   type WorkflowRequest,
+  type DiscoveryAssessmentRequest,
   type AgentAssessment,
   type VerifiedAssessment,
   type AbstentionReason,

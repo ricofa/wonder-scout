@@ -129,6 +129,43 @@ export function answerFromEvidence(options: AnswerOptions = {}): ScriptStep {
   };
 }
 
+export type DiscoveryAnswerOptions = {
+  /** Alter every claimed value (creates a mismatch with the tool result). */
+  shiftValue?: number;
+  /** Replace the summary text (used to inject numbers the tool results do not contain). */
+  summary?: string;
+  methodologyRefs?: string[];
+};
+
+/**
+ * Step 2 for a discovery assessment: claims only on the discovery metric (`minutes`), no fit scores, no ranking. Numbers
+ * come from the successful get_player_stats results, as in the tactical answer.
+ */
+export function answerDiscoveryFromEvidence(options: DiscoveryAnswerOptions = {}): ScriptStep {
+  return (request) => {
+    const prompt = readPrompt(request);
+    const invocations = extractToolInvocations(request.chatHistory);
+    const candidates = prompt.candidates.flatMap((c) => {
+      const reading = invocations
+        .filter((i) => i.toolName === 'get_player_stats' && i.status === 'ok')
+        .filter((i) => (i.input as { playerId?: unknown }).playerId === c.playerId)
+        .map((i) => parsePlayerStatsResult(i.resultText))
+        .find((r) => r !== undefined);
+      const observed = (reading?.metrics ?? []).filter((m) => m.observed && m.value !== null && prompt.metricKeys.includes(m.key));
+      if (observed.length === 0) return [];
+      const claims = observed.map((m) => ({ metricKey: m.key, value: (m.value as number) + (options.shiftValue ?? 0) }));
+      return [{ playerId: c.playerId, summary: options.summary ?? 'Candidate described from the minutes recorded in the fixture.', claims }];
+    });
+    const answer = {
+      verdict: candidates.length > 0 ? 'candidates_found' : 'insufficient_evidence',
+      candidates,
+      limitations: ['Synthetic fixture data only; no real players are referenced.'],
+      methodologyRefs: options.methodologyRefs ?? prompt.methodology.slice(0, 1).map((m) => m.chunkId),
+    };
+    return [{ type: 'text', text: JSON.stringify(answer) }];
+  };
+}
+
 /** A step that never answers until its abort signal fires. */
 export const hangUntilAborted: ScriptStep = (_request, options) =>
   new Promise((_resolve, reject) => {

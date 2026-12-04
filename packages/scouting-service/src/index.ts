@@ -35,7 +35,9 @@ export {
 export { buildSyntheticSnapshot, type FixtureOptions, type BuiltSnapshot } from './synthetic/snapshot-builder.js';
 export { mapSnapshotToPlayerRecords, type MappedSnapshot, type SnapshotInputs, type PlayerProvenance } from './mapping.js';
 export { assertSnapshotActive, assertSyntheticSource, isRegisteredSynthetic } from './guards.js';
-export { dataProvenanceFor } from './read-model.js';
+export { dataProvenanceFor, loadAssessmentSnapshot } from './read-model.js';
+export { persistDiscoveryRun, type PersistedDiscoveryRun, type DiscoveryRunResultStored } from './discovery-run.js';
+export { ASSESSMENT_CAPABILITY } from './constants.js';
 export { persistRun, type PersistedRun, type PersistOutcome, type StoredRunResult } from './persist.js';
 export { ScoutingServiceError, type ScoutingServiceErrorCode } from './errors.js';
 export {

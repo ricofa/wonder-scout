@@ -48,7 +48,7 @@ export function HistoryPage() {
         <>
           <ol aria-label="Previous investigations" className="flex flex-col gap-3">
             {runs.data.map((run) => (
-              <HistoryRow key={run.runId} run={run} roleLabel={roles.get(run.roleId)?.label ?? run.roleId} />
+              <HistoryRow key={run.runId} run={run} roleLabel={run.roleId === null ? 'Position discovery' : (roles.get(run.roleId)?.label ?? run.roleId)} />
             ))}
           </ol>
           {runs.data.length >= HISTORY_LIMIT ? (

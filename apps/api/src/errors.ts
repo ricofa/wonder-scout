@@ -33,6 +33,7 @@ const SERVICE_ERRORS: Record<string, { status: ApiErrorStatus; code: string }> =
   idempotency_in_progress: { status: 409, code: 'in_progress' },
   run_not_found: { status: 404, code: 'not_found' },
   run_not_completed: { status: 409, code: 'run_not_completed' },
+  discovery_run_not_saveable: { status: 409, code: 'discovery_run_not_saveable' },
   candidate_not_found: { status: 404, code: 'not_found' },
   watchlist_entry_not_found: { status: 404, code: 'not_found' },
 };

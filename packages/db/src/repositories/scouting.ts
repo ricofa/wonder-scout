@@ -259,6 +259,14 @@ export async function listRunCandidates(db: Db, runId: string): Promise<Scouting
   return db.select().from(scoutingCandidates).where(eq(scoutingCandidates.runId, runId)).orderBy(scoutingCandidates.rank);
 }
 
+/** Raised when a discovery run is saved to the watchlist. The watchlist is role-based; discovery has no role. */
+export class DiscoveryRunWatchlistError extends Error {
+  constructor(readonly runId: string) {
+    super(`discovery run ${runId} cannot be saved to the watchlist`);
+    this.name = 'DiscoveryRunWatchlistError';
+  }
+}
+
 /**
  * Saves a candidate to the owner's watchlist. Saving is idempotent for the same (user, player, run, role) and
  * keeps the run's snapshot pin; it never re-scores the candidate.
@@ -267,6 +275,9 @@ export async function saveToWatchlist(
   db: Db,
   input: typeof watchlistEntries.$inferInsert,
 ): Promise<{ entry: WatchlistEntry; created: boolean }> {
+  // A discovery run has no role and no fit score: it is not a shortlist, so it cannot be saved to the watchlist.
+  const run = await findRunById(db, input.runId);
+  if (run?.runType === 'discovery') throw new DiscoveryRunWatchlistError(input.runId);
   const inserted = await db
     .insert(watchlistEntries)
     .values(input)

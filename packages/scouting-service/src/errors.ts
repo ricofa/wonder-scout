@@ -11,6 +11,7 @@ export type ScoutingServiceErrorCode =
   | 'idempotency_in_progress'
   | 'run_not_found'
   | 'run_not_completed'
+  | 'discovery_run_not_saveable'
   | 'candidate_not_found'
   | 'watchlist_entry_not_found'
   | 'note_invalid';

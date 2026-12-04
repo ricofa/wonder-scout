@@ -2,6 +2,7 @@ import {
   checkAgeLimitation,
   checkLimitation,
   checkSummary,
+  checkSummaryNumbers,
   computeMeasuredComparisons,
   derivedLimitations,
   type AbstentionReason,
@@ -129,6 +130,19 @@ export function validateAgentAssessment(input: {
       }
       claims.push({ metricKey: claim.metricKey, value: claim.value, sourceRecordId: reading.sourceRecordId });
     }
+
+    // Numbers in the free text must be evidence: a returned reading, the engine's per-90 value for a role metric, the age
+    // or the rank. Any other number is refused, so the prose cannot state figures the run never retrieved.
+    const grounded: number[] = [
+      ...source.metrics.flatMap((m) => (m.observed && m.value !== null ? [m.value] : [])),
+      ...[...engine.allowedMetricKeys].flatMap((key) => {
+        const evidence = engine.metricEvidence?.get(key);
+        return evidence === undefined ? [] : [evidence.normalizedValue];
+      }),
+      ...(engine.age === undefined ? [] : [engine.age]),
+      engine.rank,
+    ];
+    reasons.push(...checkSummaryNumbers(candidate.summary, grounded));
 
     verified.push({
       playerId: candidate.playerId,

@@ -457,7 +457,7 @@ function DiscoverForm({ catalog, defaults }: DiscoverFormProps) {
                     params={{ runId: run.runId }}
                     className="block rounded-sm text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span className="font-medium">{roleName(run.roleId)}</span>
+                    <span className="font-medium">{run.roleId === null ? 'Position discovery' : roleName(run.roleId)}</span>
                     <span className="block text-xs text-muted-foreground">
                       {formatSeasonCode(run.season)} · {formatDate(run.createdAt)} · {RUN_STATUS_LABEL[run.runStatus]}
                       {run.scoutingOutcome ? ` · ${outcomeLabel(run.scoutingOutcome)}` : ''}

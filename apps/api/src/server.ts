@@ -5,7 +5,7 @@ import { createApp } from './app.js';
 import { createAuth } from './auth.js';
 import { parseTrustedProxies } from './client-ip.js';
 import { loadConfig } from './config.js';
-import { createConfiguredDeepScout, createConfiguredRunner, telemetryFromConfig } from './runner.js';
+import { createConfiguredDeepScout, createConfiguredDiscoveryAssessmentRunner, createConfiguredRunner, telemetryFromConfig } from './runner.js';
 
 function log(event: string, fields: Record<string, unknown> = {}): void {
   console.error(JSON.stringify({ event, ...fields }));
@@ -37,6 +37,7 @@ async function main(): Promise<void> {
     trustedProxies,
     runner: createConfiguredRunner(handle.db, config.databaseUrl, config.agent, methodology.retriever, telemetry),
     deepScout: createConfiguredDeepScout(config.agent, config.deepScout, telemetry),
+    discoveryAssessmentRunner: createConfiguredDiscoveryAssessmentRunner(handle.db, config.databaseUrl, config.agent, methodology.retriever, telemetry),
     log: (entry) => log('request_error', { ...entry }),
   });
 

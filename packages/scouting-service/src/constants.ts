@@ -33,5 +33,11 @@ export function isSeasonCode(value: string): value is SeasonCode {
 /** The Gate B capability that lets real (provider) data be read for position-first discovery. */
 export const DISCOVERY_CAPABILITY = 'discovery';
 
+/**
+ * The LLM-processing capability (Prompt 24B). Real-data reads for an Agent assessment require it. It never enables
+ * tactical scoring: that stays under `tactical-scoring:<role>`, which is still blocked.
+ */
+export const ASSESSMENT_CAPABILITY = 'assessment';
+
 /** Provider match-level files. A provider season total is the sum of these rows, so it cites all of them. */
 export const PROVIDER_MATCH_FILES = ['player_match_stats.parquet'] as const;

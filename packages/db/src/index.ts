@@ -22,10 +22,13 @@ export {
   ACTIVATION_SCOPE,
   ActivationRefusal,
   activateSnapshot,
+  activationEvidenceChecksum,
+  amendActivationCapabilities,
   dobPopulationChecksum,
   verifiedDobPopulation,
   type ApprovedPlayer,
   type ActivationEvidence,
   type ActivationGates,
+  type AmendedActivationEvidence,
   type GateBCapability,
 } from './ingestion/activation.js';

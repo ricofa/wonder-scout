@@ -14,6 +14,8 @@ export interface StdioMcpConfig {
   databaseUrl: string;
   /** Trusted principal the MCP server acts as. Never derived from model output. */
   principalId: string;
+  /** Real-data read capability for this child only (`assessment`). Omitted for synthetic-only workflows. */
+  readCapability?: 'assessment';
 }
 
 /**
@@ -34,6 +36,8 @@ export function createStdioMcpConnector(config: StdioMcpConfig): McpConnector {
               PATH: process.env['PATH'] ?? '',
               WONDERSCOUT_MCP_DATABASE_URL: config.databaseUrl,
               WONDERSCOUT_MCP_PRINCIPAL_ID: config.principalId,
+              // Read capability for real data (set only by the discovery-assessment workflow). Absent: synthetic reads only.
+              ...(config.readCapability === undefined ? {} : { WONDERSCOUT_MCP_READ_CAPABILITY: config.readCapability }),
             },
             stderr: 'pipe',
           },
