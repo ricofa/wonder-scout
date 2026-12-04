@@ -1,0 +1,1 @@
+ALTER TABLE "player_season_stats" ADD COLUMN "exact_position" text;

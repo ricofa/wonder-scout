@@ -1007,3 +1007,13 @@ Technical alternatives that **do not** alter approved outcomes (e.g., choosing a
 | Run execution separated from scouting outcome | §3–4, §7–10, §13 | Typed contracts, DB check constraints and status transition tests |
 
 *End of TDD Final v1.0 — WonderScout AI, 24 November 2026.*
+
+---
+
+## Amendment A (Prompt 23H-G, 2026-12-04): position families, real-data role gate and guarded activation
+
+- **Nine-position families.** `packages/db/src/ingestion/positions.ts` maps exact source labels to GK, CB, FB, DMF, CMF, AMF, RWF, LWF, FW. DC→CB; DL/DR→FB; DMC/DML/DMR→DMF; MC→CMF; AMC→AMF; AMR/MR/FWR→RWF; AML/ML/FWL→LWF; FW→FW; GK→GK. Labels outside the map (including missing labels) have no family and are never counted. `player_season_stats.exact_position` stores the source label (OpenPlay only; null for FPL).
+- **Real-data role gate.** `RoleDefinition.realDataScoring` is `validated` or `not_validated`. A missing value is treated as `not_validated` (fail closed). `realDataGate(role, provenance)` in the catalog returns `not_validated_for_real_data` for unvalidated roles on real provenance. Synthetic provenance is never gated. Advanced Playmaker is `not_validated`; Inside Forward is `validated`.
+- **Guarded activation.** `activateSnapshot` (`packages/db/src/ingestion/activation.ts`) moves a `staging` or `validated` snapshot to `active` only when: the permission carries the `activation` scope; the permission is bound to the snapshot's manifest checksum (the checksum covers the source name); and the B3 identity review, B4 metric validation and methodology gates are recorded. It runs in a transaction with a row lock. Activation does not depend on whether any player is currently eligible.
+- **Discovery.** Brief-level minimum minutes is a requirement that is not yet implemented. Scoring keeps the 900-minute floor, minimum 20 peers, and unchanged weights. Tactical scoring is optional and is not a discovery precondition. The configurable default is not yet set in code.
+- **Open items.** Real-data catalog path is not yet wired (only synthetic snapshots are listed). Discovery-minutes configuration is not implemented. See TECHNICAL_DEBT.md.

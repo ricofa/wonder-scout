@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, type DbHandle } from '../src/client.js';
-import { ingestPreparedSnapshot, manifestChecksum, prepareFpl, prepareOpenPlay, type SourceManifest, type SourcePermission } from '../src/ingestion/index.js';
+import { ingestPreparedSnapshot, manifestChecksum, OPENPLAY_METRICS, prepareFpl, prepareOpenPlay, type SourceManifest, type SourcePermission } from '../src/ingestion/index.js';
 import { testDatabaseUrl } from './helpers.js';
 
 let handle: DbHandle;
@@ -66,6 +66,17 @@ describe('permission-gated atomic staging ingestion (fictional data only)', () =
     expect(facts).toEqual([{ source_namespace: 'openplay', metric_key: 'assists', value: null, refs: 0 }, { source_namespace: 'openplay', metric_key: 'goals', value: 0, refs: 1 }, { source_namespace: 'openplay', metric_key: 'minutes', value: 101, refs: 1 }]);
     const fpl = (await handle.pool.query("SELECT ps.minutes FROM player_season_stats ps JOIN data_snapshots ds ON ds.id=ps.snapshot_id JOIN data_sources s ON s.id=ds.source_id WHERE s.name=$1", [`staging:fpl:${manifest.version}`])).rows;
     expect(fpl).toEqual([{ minutes: 90 }]);
+  });
+  it('stores the exact OpenPlay label beside the coarse group, and leaves FPL exact positions null', async () => {
+    const om: SourceManifest = { ...manifest, source: 'openplay', version: 'fictional-exact-openplay', files: [{ path: 'player_match_stats.parquet', bytes: 9, sha256: hash }] };
+    const openplay = prepareOpenPlay(om, [{ playerId: 'fixture-exact-op', player: 'Fictional Exact', matchId: '1', matchDate: '2026-05-24', competition: 'eng', season: '2025-26', played: true, position: 'AMR', team: '1', minutes: 90, metrics: Object.fromEntries(OPENPLAY_METRICS.map((k) => [k, 0])) }]);
+    const fm = { ...manifest, version: 'fictional-exact-fpl' };
+    const fpl = prepareFpl(fm, [{ ...player, code: 'fixture-exact-fpl' }], [gw]);
+    const a = await ingestPreparedSnapshot(handle.db, openplay, permission(om));
+    const b = await ingestPreparedSnapshot(handle.db, fpl, permission(fm));
+    const rows = async (id: string) => (await handle.pool.query('SELECT position_group, exact_position FROM player_season_stats WHERE snapshot_id=$1', [id])).rows;
+    expect(await rows(a.snapshot.id)).toEqual([{ position_group: 'MID', exact_position: 'AMR' }]);
+    expect(await rows(b.snapshot.id)).toEqual([{ position_group: 'MID', exact_position: null }]);
   });
   it('rolls back players, metadata and snapshot if a later observation write fails', async () => {
     const m = { ...manifest, version: 'fictional-rollback' };

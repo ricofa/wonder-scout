@@ -11,7 +11,7 @@
 
 | Source | Used for | Release / as-of | Licence |
 |---|---|---|---|
-| OpenPlay (`nlbair/openplay`, tag `data-v0.1.0`) | Historical tactical metrics (2025/26 PL), minutes, positions | Release published 2026-11-03 (Prompt 08). Season as-of 2026-05-24 | Unresolved (repository licence is custom text; provider unnamed) |
+| OpenPlay (`nlbair/openplay`, tag `data-v0.1.0`) | Historical tactical metrics (2025/26 PL), minutes, positions | Release published 2026-11-03 (Prompt 08). Season as-of 2026-05-24 | Unresolved (pinned LICENSE is CC-BY 4.0 for the owner's grant; event data attributed to WhoScored/Opta, terms unverified) |
 | FPL (vaastav repo, `2025-26` and `2026-27`) | Identity key (`code`), DOB, FPL minutes, U23 discovery | 2026/27 as-of 2026-11-08 | Unresolved (MIT covers code only; data-ownership line names FPL and Understat) |
 
 Every stored value carries: `source`, `file`, `release_or_snapshot`, `as_of`, and the input SHA-256 from the audit JSON.

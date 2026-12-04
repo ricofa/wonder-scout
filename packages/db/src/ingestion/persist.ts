@@ -83,10 +83,11 @@ export async function ingestPreparedSnapshot(
       await tx.insert(players).values({ id, displayName: p.displayName, dobVerificationStatus: p.dobStatus }).onConflictDoNothing();
       const identity = (await tx.select().from(playerExternalIds).where(sql`${playerExternalIds.sourceNamespace}=${manifest.source} AND ${playerExternalIds.externalId}=${p.externalId} AND ${playerExternalIds.seasonId}=${season.id}`))[0];
       if (identity && identity.playerId !== id) throw new Error('external identity already links a different canonical player; review required');
-      if (!identity) await tx.insert(playerExternalIds).values({ playerId: id, seasonId: season.id, sourceNamespace: manifest.source, externalId: p.externalId, matchStatus: 'unique_match' });
+      if (!identity) await tx.insert(playerExternalIds).values({ playerId: id, seasonId: season.id, sourceNamespace: manifest.source, externalId: p.externalId, matchStatus: 'unreviewed_source_identity' });
       const records = await addSourceRecords(tx, p.rows.map((r) => ({ snapshotId, sourceFile: r.file, sourceRowKey: `${p.externalId}:${r.key}`, contentChecksum: r.checksum, referenceLocator: `${r.locator};manifest=${checksum}`, rawValue: null })));
       await addSourceRecords(tx, [{ snapshotId, sourceFile: 'source-identity-context', sourceRowKey: `context:${p.externalId}`, contentChecksum: digest(canonical({ birthDate: p.sourceBirthDate, position: p.position, teams: p.teams })), referenceLocator: `${manifest.source}:${p.externalId}:${manifest.season}`, rawValue: canonical({ sourceBirthDate: p.sourceBirthDate, dobStatus: p.dobStatus, position: p.position, sourceTeamIds: p.teams }) }]);
-      await addPlayerSeasonStats(tx, [{ playerId: id, seasonId: season.id, snapshotId, positionGroup: group(p.position), minutes: p.minutes }]);
+      // Only OpenPlay delivers exact labels; FPL positions are already coarse, so its exact position stays null.
+      await addPlayerSeasonStats(tx, [{ playerId: id, seasonId: season.id, snapshotId, positionGroup: group(p.position), exactPosition: manifest.source === 'openplay' ? p.position : null, minutes: p.minutes }]);
       const matchRecords = records.filter((r) => r.sourceFile !== 'players_raw.csv');
       for (const [key, value] of Object.entries({ ...p.metrics, minutes: p.minutes })) {
         // Zero-minute roster players have identity evidence even when no gameweek row exists.

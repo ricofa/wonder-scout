@@ -50,6 +50,20 @@
       "when": 1796121677846,
       "tag": "0006_auth_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796355134809,
+      "tag": "0007_player_exact_position",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796356064898,
+      "tag": "0008_identity_unreviewed_status",
+      "breakpoints": true
     }
   ]
 }

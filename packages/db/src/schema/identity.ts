@@ -79,7 +79,8 @@ export const playerExternalIds = pgTable(
       .references(() => seasons.id, { onDelete: 'restrict' }),
     sourceNamespace: text('source_namespace').notNull(),
     externalId: text('external_id').notNull(),
-    // Only resolved matches are stored. Unmatched and conflicting identities are never joined (crosswalk rule 7).
+    // Resolved matches are 'unique_match' or 'reviewed_match'. Staged source identities are 'unreviewed_source_identity' (TD-31)
+    // until B3 review: they must never be treated as verified links. Unmatched and conflicting identities are never joined (crosswalk rule 7).
     matchStatus: text('match_status').notNull(),
   },
   (t) => [
@@ -87,7 +88,7 @@ export const playerExternalIds = pgTable(
     index('player_external_ids_player_idx').on(t.playerId),
     check(
       'player_external_ids_resolved_only',
-      sql`${t.matchStatus} IN ('unique_match', 'reviewed_match')`,
+      sql`${t.matchStatus} IN ('unique_match', 'reviewed_match', 'unreviewed_source_identity')`,
     ),
   ],
 );

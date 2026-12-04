@@ -1,6 +1,6 @@
 import { evaluateScouting, ROLE_REGISTRY } from '@wonderscout/scouting-engine';
 import { describe, expect, it } from 'vitest';
-import { verdictForOutcome } from '../src/catalog.js';
+import { realDataGate, verdictForOutcome } from '../src/catalog.js';
 
 /**
  * The insufficient-coverage branch of the Discover catalog. This test does not touch the database: it runs the real
@@ -37,5 +37,29 @@ describe('catalog coverage verdicts', () => {
 
   it('never publishes invented numbers in the coverage reason', () => {
     expect(verdictForOutcome('Advanced playmaker', 'insufficient_evidence').reason).not.toMatch(/\d/);
+  });
+});
+
+describe('real-data role gate (Prompt 23H-G)', () => {
+  const [advancedPlaymaker, insideForward] = ROLE_REGISTRY;
+  const advanced = ROLE_REGISTRY.find((r) => r.id === 'advanced-playmaker')!;
+  const inside = ROLE_REGISTRY.find((r) => r.id === 'inside-forward')!;
+
+  it('keeps every role available on synthetic data, whatever its real-data status', () => {
+    expect(realDataGate(advanced, 'synthetic')).toBeUndefined();
+    expect(realDataGate(inside, 'synthetic')).toBeUndefined();
+    expect(advancedPlaymaker).toBe(advanced);
+    expect(insideForward).toBe(inside);
+  });
+
+  it('blocks the unvalidated Advanced Playmaker on real data and allows the validated Inside Forward', () => {
+    expect(realDataGate(advanced, 'real')).toMatchObject({ available: false, reasonCode: 'not_validated_for_real_data' });
+    expect(realDataGate(inside, 'real')).toBeUndefined();
+  });
+
+  it('fails closed when a role has no real-data status', () => {
+    const { realDataScoring: _omitted, ...undeclared } = inside;
+    expect(_omitted).toBe('validated');
+    expect(realDataGate(undeclared, 'real')).toMatchObject({ reasonCode: 'not_validated_for_real_data' });
   });
 });

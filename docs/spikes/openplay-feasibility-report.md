@@ -12,7 +12,7 @@
 
 - **OpenPlay can complement FPL for historical Premier League event metrics** (2014/15 to 2025/26). It has full match coverage, metrics FPL does not publish (shots, key passes, progressive passes, dribbles, tackles won, interceptions), and a documented definition for each.
 - **OpenPlay cannot replace FPL.** It has no 2026/27 Premier League data, no date of birth (only an estimated birth year that is systematically inconsistent with FPL), and no key shared with FPL. Name matching resolves about 81% of FPL players who played in 2025/26.
-- **The licence is the main blocker.** The repository licence is a custom grant ("share and adapt ... as long as you give credit"). The underlying match-event provider is unnamed. Neither permits assuming commercial or public redistribution.
+- **The licence is the main blocker.** The pinned release is CC-BY 4.0 for the owner's grant, but its event data is attributed to WhoScored.com / Opta (Stats Perform), whose terms are unverified. Neither permits assuming commercial or public redistribution.
 - **Decision: CONDITIONAL.** The conditions are in §8. Until they are met, OpenPlay may be used only for internal, non-redistributed feasibility analysis.
 - **No datasets are merged.** Any cross-source link must be a reviewed crosswalk table, not a join that silently changes either source.
 
@@ -213,16 +213,17 @@ Legend: **Y** = present and documented; **P** = present but with a caveat; **N**
 
 ## 5. Licensing and provenance
 
-**Repository licence (`LICENSE`, verbatim):**
+**Pinned release licence (`data-v0.1.0`, commit `ac0bd9a`, LICENSE verbatim, re-checked 2026-12-04):**
 
-> You may share and adapt the data for any purpose as long as you give credit: openplay (Noah Bair), https://github.com/nlbair/openplay. The underlying match event data was collected from public match pages. Rights holders who want material removed can email [a contact address listed in the file].
+> Creative Commons Attribution 4.0 International (CC-BY 4.0) … You may share and adapt the data for any purpose, including commercially, as long as you give credit: openplay (Noah Bair), https://github.com/nlbair/openplay. The underlying match event data was collected from public match pages on WhoScored.com, which show data from the Opta feed (Stats Perform). openplay is not affiliated with or endorsed by them. Rights holders who want material removed can email [contact].
+
+**Correction:** earlier versions of this section quoted the later `main` LICENSE (commit `3ea39b0f4c`, 2026-11-23), which drops the CC-BY reference and the WhoScored/Opta sentence. That text is not the pinned release.
 
 **Assessment (not legal advice):**
-- The grant is permissive on its face ("any purpose"), but it is custom text, not a standard licence, and GitHub does not recognise it.
-- The grant covers only rights the repository owner holds. The owner does not state where the event data came from or that they hold rights to it. "Collected from public match pages" does not establish a licence from the source. Public availability is not a licence.
-- The underlying provider is **unnamed**. Its terms are unknown and **unverified**.
-- The file invites removal requests from rights holders, which signals that rights are not settled.
-- The FPL licence is also **unverified** (Prompt 07 §5.3).
+- The CC-BY 4.0 grant is the owner's grant only. It covers rights the repository owner holds, not the upstream event data.
+- The upstream provider is **named** in the pinned release as WhoScored.com, showing Opta (Stats Perform) data. Their terms were not readable (WhoScored returned 403); Stats Perform's terms also returned 403. Upstream rights are **unverified**.
+- The README's "Source and takedown" section invites rights-holder removal requests, so rights are not settled.
+- The FPL licence is also **unverified** (Prompt 07 §5.3; see the 2026-12-04 Prompt 23D review).
 
 **Practical consequence:** OpenPlay data may be used for internal feasibility analysis only, and must not be committed, redistributed, or used in a commercial product until counsel reviews the provenance. The local folder is gitignored.
 

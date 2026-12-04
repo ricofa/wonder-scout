@@ -261,7 +261,7 @@ Partial results (fewer than the requested limit) are returned with explicit limi
 ## 7. Licensing (unresolved)
 
 - **FPL (vaastav/Fantasy-Premier-League):** the repository's MIT licence covers code only. The data-ownership line in `LICENSE` names the FPL and Understat sources, and Prompt 07 §5 left the underlying terms unverified. **Not cleared.**
-- **OpenPlay (`data-v0.1.0`):** the release LICENSE was quoted verbatim in Prompt 08, but the licence is not an established commercial or public-redistribution grant, and the provider is unnamed. **Not cleared.**
+- **OpenPlay (`data-v0.1.0`):** the pinned release LICENSE is CC-BY 4.0 for the owner's grant, and names WhoScored.com / Opta (Stats Perform) as the event-data source; their terms are unverified. Earlier text quoted the later `main` LICENSE in error. **Not cleared.**
 - **Status:** unresolved for both. No clearance is assumed. Nothing in this report or its outputs is redistributable.
 
 ---

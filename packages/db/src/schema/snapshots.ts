@@ -74,6 +74,8 @@ export const playerSeasonStats = pgTable(
       .references(() => dataSnapshots.id, { onDelete: 'restrict' }),
     teamId: uuid('team_id').references(() => teams.id, { onDelete: 'restrict' }),
     positionGroup: positionGroup('position_group'),
+    // Original source label (for example 'AMR'), kept beside the coarse group. Null for sources without exact positions.
+    exactPosition: text('exact_position'),
     // Minutes are never null for a row that exists: null would hide whether a player played (TDD §3.4).
     minutes: integer('minutes').notNull(),
   },
