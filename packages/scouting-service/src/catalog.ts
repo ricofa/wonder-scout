@@ -43,6 +43,8 @@ const METRIC_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
   key_passes: 'Key passes',
   through_balls: 'Through balls',
   big_chances: 'Big chances',
+  // Source counts every take-on attempt, successful or not. The label must not imply completed dribbles.
+  dribbles: 'Dribble attempts',
 };
 
 export function metricLabel(key: string): string {
@@ -130,6 +132,8 @@ async function availabilityVerdict(
   if (role.status === 'disabled') {
     return { available: false, reasonCode: 'role_disabled', reason: `${role.label} is disabled in this release.` };
   }
+  const realGate = realDataGate(role, 'synthetic');
+  if (realGate !== undefined) return realGate;
   if (!role.supportedSeasons.includes(season)) {
     return { available: false, reasonCode: 'season_not_supported', reason: `${role.label} is not scored for ${seasonLabel(season)}.` };
   }
@@ -142,6 +146,20 @@ async function availabilityVerdict(
     return { available: false, reasonCode: 'insufficient_coverage', reason: `${role.label} has no coverage check result.` };
   }
   return verdict;
+}
+
+/**
+ * Real-data gate. A role whose counting rules are not validated on provider data is unavailable for any real
+ * snapshot, and fails closed when the status is missing. Synthetic snapshots are never gated by it, so synthetic
+ * scoring keeps every role. Returns undefined when the role may be scored for this provenance.
+ */
+export function realDataGate(role: RoleDefinition, provenance: 'synthetic' | 'real'): AvailabilityVerdict | undefined {
+  if (provenance === 'synthetic' || role.realDataScoring === 'validated') return undefined;
+  return {
+    available: false,
+    reasonCode: 'not_validated_for_real_data',
+    reason: `${role.label} is not validated for real provider data yet.`,
+  };
 }
 
 /**

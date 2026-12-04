@@ -331,15 +331,15 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 ## TD-30 Audited role-wide peers do not establish the engine's exact-position pools
 
 - **Priority:** P1 for Gate B methodology acceptance
-- **Status:** Open (Prompt 23, 2026-12-03)
+- **Status:** Open (Prompt 23, 2026-12-03; still open after Prompt 23H-F: 0 DOBs verified against official profiles)
 - **Context:** Prompt 09B reports 71 Advanced Playmaker and 52 Inside Forward peers at 900 minutes across each role's allowed positions. The existing engine uses exact position/source/season per metric, with verified DOBs for peers too. Broad audit counts therefore cannot prove the engine's 20-peer threshold, and the ten/four provisional candidate counts are not approved eligibility counts.
 - **Acceptance criteria:** Establish reviewed DOB/identity coverage for the actual exact-position peer pools and candidates; record weights/minutes/peer-policy acceptance. Preserve current eligibility rules unless the owner separately approves a methodology change. No relaxation is made in Prompt 23.
 
 ## TD-31 Staged identities are labelled `unique_match` without a reviewed match
 
 - **Priority:** P2
-- **Status:** Open (Prompt 23 review, 2026-12-04)
-- **Context:** `ingestPreparedSnapshot` writes `player_external_ids.match_status = 'unique_match'` for every FPL `code` and OpenPlay `player_id` in a staged snapshot. No match was reviewed; the rows only record uniqueness within one source season. The enum allows only `unique_match` and `reviewed_match`, so no honest value exists for an unreviewed identity.
+- **Status:** Resolved (Prompt 23H-F, 2026-12-04). Migration 0008 adds `unreviewed_source_identity`; 1,513 FPL and 537 OpenPlay staged identities relabelled; new staged identities use the new value. Identities remain unreviewed until B3 review.
+- **Context:** `ingestPreparedSnapshot` wrote `player_external_ids.match_status = 'unique_match'` for every FPL `code` and OpenPlay `player_id` in a staged snapshot. No match was reviewed; the rows only record uniqueness within one source season. The enum allows only `unique_match` and `reviewed_match`, so no honest value exists for an unreviewed identity.
 - **Consequences:** A future reader or join could treat these rows as verified identity links. Current code does not join them (source-season isolation), so there is no present data-integrity impact.
 - **Acceptance criteria:** Before any cross-season or cross-source join, add an unreviewed status to the enum with a migration, and relabel staged rows. Owned by B3.
 
@@ -374,6 +374,30 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 - **Context:** Live check on 2026-12-04: endpoint `https://mcp.tavily.com/mcp/` with `Authorization: Bearer`, tool `tavily_search`, arguments `query`, `search_depth`, `max_results`, `include_raw_content`. `include_answer` is rejected by the server. One basic search returned JSON with a `results` array. The remote input schema is not exposed by `@anvia/mcp` 1.2.7, so arguments are confirmed only by server acceptance. `published_date` presence is not confirmed.
 - **Consequences:** A future Tavily API change could break parsing or argument validation silently, and the parser has seen one response.
 - **Acceptance criteria:** Re-check `tools/list` and one search before each release that changes the connector. Keep a sanitised response fixture in the tests.
+
+## TD-36 Real-data catalog path is not wired
+
+- **Priority:** P1 for real-data scoring
+- **Status:** Open (Prompt 23H-G, 2026-12-04)
+- **Context:** `realDataGate` enforces the real-data role status, but the catalog lists only synthetic active snapshots. No code path scores or lists a real snapshot yet, so the gate has no live caller.
+- **Consequences:** Real snapshots cannot be surfaced until this path is built. The gate is tested directly, not end to end.
+- **Acceptance criteria:** Add a real-provenance catalog and coverage path that calls `realDataGate` for every role, with an end-to-end test against fictional real-shaped data.
+
+## TD-37 Discovery minutes are not configurable
+
+- **Priority:** P2
+- **Status:** Open (Prompt 23H-G, 2026-12-04)
+- **Context:** Owner direction makes discovery minutes configurable. The brief has no minimum-minutes filter for discovery, and the 900-minute floor applies only to tactical role scoring. The default discovery minimum is not set.
+- **Consequences:** Position-first discovery cannot yet filter by playing time as the owner intends.
+- **Acceptance criteria:** Owner sets the default. Add a brief-level minimum-minutes field, default it to the owner's value, and test that discovery never requires a scored role.
+
+## TD-38 Official-profile DOB verification incomplete
+
+- **Priority:** P1 for Gate B
+- **Status:** Open (Prompt 23H-G, 2026-12-04)
+- **Context:** 0 DOBs verified against official club, league, UEFA, FIFA or federation profiles. Wikidata gives unverified leads for 46 of 52 Inside Forward candidates; six names are ambiguous. Provider research was stopped at the owner's direction.
+- **Consequences:** No age-filtered candidate can be scored or shown as eligible. Exact-position reference populations for age-filtered peers are not established (TD-30).
+- **Acceptance criteria:** Owner approves continued verification. Verify each candidate DOB on an official profile with recorded URL and date, excluding unresolved or conflicting records.
 
 ## Evidence log
 
@@ -471,3 +495,4 @@ Priorities: **P1** blocks a release or hides a safety property · **P2** weakens
 | 2026-12-03 | Prompt 23: verification | Final `pnpm verify` exit 0; 765/765 tests across ten packages, zero skips; pinned DuckDB spike `npm test` 7/7 on fictional CSV/Parquet. Independent review findings fixed and rechecked. No paid inference. |
 | 2026-12-03 | Prompt 23: preservation | Hashes of 13 development core tables unchanged (4 snapshots, 12 runs, 10 assessments); four Qdrant collections retain their counts/configuration, main collection 235 points. Re-counted 2026-12-04: dev 4/12/10, four collections present. |
 | 2026-12-04 | Prompt 23: independent review | Reviewed the uncommitted diff against the approved baseline (main `216cb74`). Re-ran the new ingestion, boundary and DuckDB spike tests: 21/21, 1/1 and 7/7 pass. Recomputed the three import manifests against local bytes (match). Dev counts unchanged (4 snapshots / 12 runs / 10 assessments). Opened TD-31 and TD-32 as non-blocking. Gate B and C remain blocked. Commit and PR requested by the owner for this review; no merge. |
+| 2026-12-04 | Prompt 23H-G: closure | Real-data role gate (AP not validated; IF validated), nine-position family mapping with tests, DMF count reconciled to 57 (DMC 46 + DML 6 + DMR 5), PRD/TDD amendments, TD-36 to TD-38 recorded. db 99/99, engine 114/114, scouting-service 64/64 against wonderscout_test. |

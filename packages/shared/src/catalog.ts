@@ -12,6 +12,7 @@ export const AVAILABILITY_REASON_CODES = [
   'season_not_supported',
   'no_active_snapshot',
   'insufficient_coverage',
+  'not_validated_for_real_data',
 ] as const;
 export type AvailabilityReasonCode = (typeof AVAILABILITY_REASON_CODES)[number];
 

@@ -63,6 +63,12 @@ export interface MetricRequirement {
 
 export type RoleStatus = 'provisional' | 'disabled';
 
+/**
+ * Whether a role's metric counting rules have been validated on real provider data. Missing means not validated,
+ * so a role is never offered on real data by default (fail closed). Synthetic data is unaffected by this field.
+ */
+export type RealDataScoringStatus = 'validated' | 'not_validated';
+
 export interface RoleDefinition {
   id: string;
   /** Version of the role configuration. Included in every output so results stay reproducible. */
@@ -75,6 +81,8 @@ export interface RoleDefinition {
   requiredMetrics: readonly MetricRequirement[];
   minimumMinutes: number;
   minimumPeerCount: number;
+  /** Real-data gate. Absent is treated as `not_validated`. */
+  realDataScoring?: RealDataScoringStatus;
 }
 
 export interface ScoutingQuery {

@@ -49,7 +49,7 @@ describe('migrations on a clean database', () => {
   it('records every migration, including the custom immutability migration', async () => {
     const rows = await handle.db.execute<{ count: number }>(sql`
       SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations`);
-    expect(rows.rows[0]?.count).toBe(7);
+    expect(rows.rows[0]?.count).toBe(9);
   });
 
   it('adds the nullable methodology knowledge base version to assessments without touching run versions', async () => {

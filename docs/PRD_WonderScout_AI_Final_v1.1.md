@@ -160,3 +160,14 @@
 | Premier League only; **2025/26** and **2026/27** seasons; default age **18–23** (adjustable 16–25); GK/DEF/MID/FWD discovery; **2–4 scoring roles subject to the data audit**; Discover, Shortlist, Compare (max 3), Dossier, and **lightweight Saved Shortlist/Watchlist**; **1 Anvia workflow + 1 agent**; 14-document RAG in **Qdrant**; 1 MCP producer; Evals + Lens; robust evidence citations and insufficient-data handling. | Full multi-league scouting, academy/EPA scouting, live match-event processing, video scouting/computer vision, transfer-price prediction, guaranteed wonderkid prediction, unvalidated development tracking, Football Manager save-file import, game-attribute or Potential Ability estimation, native FM integration, automatic FM shortlist export, Football Manager-style simulation, automated recruitment decisions, native mobile apps, or redistribution of third-party data without permission. |
 
 _AI Product Engineering with TypeScript · Anvia · WonderScout AI_
+
+---
+
+## Amendment A (Prompt 23H-G, 2026-12-04): position-first discovery and optional tactical scoring
+
+- **Position-first discovery.** Discovery selects players by one of nine position families: GK, CB, FB, DMF, CMF, AMF, RWF, LWF, FW. DMC, DML and DMR all belong to DMF. The family is derived from the exact source label, which is kept beside the coarse FPL-style group. The original four-group filter (GK/DEF/MID/FWD) is superseded for OpenPlay data.
+- **Configurable discovery minutes.** The minimum minutes used to select candidates is to be a brief-level setting (requirement; not yet implemented). The 900-minute floor stays the scoring minimum for tactical role scores; it is not a discovery requirement. The default discovery minimum is an owner decision and has not been set in code.
+- **Optional tactical scoring.** Tactical role scores (for example Inside Forward) are optional capabilities. Discovery never requires a role to be scored. A candidate may be shown without any role score, with its coverage reported.
+- **Role scoring for real data.** A role scores real provider data only when its counting rules are validated (`realDataScoring: validated`). Inside Forward is validated, with `dribbles` meaning all take-on attempts, successful or not. Advanced Playmaker is not validated (2 of 4 rules) and stays unavailable for real data. Synthetic data keeps every role.
+- **Eligibility is unchanged.** Verified DOB is required for age-filtered candidates only; age-independent reference peers keep their existing rules. Minimum 20 comparable peers, the weights and the percentile method are unchanged. No real snapshot has been activated.
+- **Blockers.** Official-profile DOB verification is not complete (0 verified); identity review (B3) is pending. See TD-30 and the Gate B resolution note.

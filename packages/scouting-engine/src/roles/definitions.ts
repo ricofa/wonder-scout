@@ -30,6 +30,8 @@ export const ADVANCED_PLAYMAKER: RoleDefinition = {
   ],
   minimumMinutes: PROVISIONAL_MIN_MINUTES,
   minimumPeerCount: POLICY_MIN_PEER_COUNT,
+  // Only 2 of 4 counting rules validated against provider data (Prompt 23H-E B4). Synthetic use only.
+  realDataScoring: 'not_validated',
 };
 
 export const INSIDE_FORWARD: RoleDefinition = {
@@ -47,6 +49,8 @@ export const INSIDE_FORWARD: RoleDefinition = {
   ],
   minimumMinutes: PROVISIONAL_MIN_MINUTES,
   minimumPeerCount: POLICY_MIN_PEER_COUNT,
+  // All four counting rules validated; `dribbles` is the source's attempt count (all outcomes). Prompt 23H-E B4.
+  realDataScoring: 'validated',
 };
 
 /** Only roles whose inputs the feasibility report marks SUPPORTED at data level are registered. */
