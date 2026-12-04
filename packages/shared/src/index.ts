@@ -26,6 +26,7 @@ export {
   checkLimitation,
   checkStoredAssessment,
   checkSummary,
+  checkSummaryNumbers,
   computeMeasuredComparisons,
   derivedLimitations,
   type CheckableAssessment,

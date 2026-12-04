@@ -39,12 +39,40 @@ function json(data: unknown, status = 200) {
 }
 
 let bodies: unknown[] = [];
+let assessmentBodies: unknown[] = [];
+/** The assessment route's answer for the next call: a validated result, or a 503 when the feature is off. */
+let assessmentReply: 'validated' | 'disabled' = 'validated';
 
 beforeEach(() => {
   bodies = [];
+  assessmentBodies = [];
+  assessmentReply = 'validated';
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.includes('/api/scouting/catalog')) return json(catalog);
+    if (url.includes('/api/scouting/discovery/assessments') && init?.method === 'POST') {
+      assessmentBodies.push(JSON.parse(String(init.body)));
+      if (assessmentReply === 'disabled') {
+        return new Response(JSON.stringify({ error: { code: 'discovery_assessment_disabled', message: 'off' }, request_id: 'req-1' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return json({
+        runId: '00000000-0000-4000-8000-0000000000d1',
+        engineOutcome: 'candidates_found',
+        status: 'validated',
+        replayed: false,
+        assessment: {
+          verdict: 'candidates_found',
+          candidates: [{ playerId: PLAYER_ID, rank: 1, fitScore: null, summary: 'Stored summary.', claims: [], }],
+          limitations: [],
+          methodologyRefs: [],
+          comparisons: [],
+        },
+        reasons: [],
+      });
+    }
     if (url.includes('/api/scouting/discovery') && init?.method === 'POST') {
       bodies.push(JSON.parse(String(init.body)));
       return json({
@@ -89,5 +117,42 @@ describe('DiscoveryPanel (position-first)', () => {
     expect(await screen.findByText(/Provider data\. Not validated for scoring\./)).toBeInTheDocument();
     expect(screen.getByText(PLAYER_ID)).toBeInTheDocument();
     expect(screen.getByText('AMC')).toBeInTheDocument();
+  });
+
+  it('runs the AI assessment only on click, sends the brief, and shows the stored result once', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('checkbox', { name: /Attacking midfielder/ }));
+    await user.type(screen.getByLabelText('Scouting brief (for the AI assessment)'), 'Creative forward for the half-spaces');
+    expect(assessmentBodies).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'Run AI assessment' }));
+
+    expect(await screen.findByText('AI assessment stored.')).toBeInTheDocument();
+    expect(screen.getByText('Stored summary.')).toBeInTheDocument();
+    expect(assessmentBodies).toHaveLength(1);
+    expect(assessmentBodies[0]).toMatchObject({
+      brief: 'Creative forward for the half-spaces',
+      discovery: { families: ['AMF'], minutes: 900, snapshotId: SNAPSHOT_ID },
+    });
+    // The assessment is a separate action: it does not fire the discovery list request on its own.
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('keeps the assessment button disabled until a position is chosen', async () => {
+    renderPanel();
+    expect(await screen.findByRole('button', { name: 'Run AI assessment' })).toBeDisabled();
+  });
+
+  it('shows a disabled-feature message and does not retry the paid call', async () => {
+    const user = userEvent.setup();
+    assessmentReply = 'disabled';
+    renderPanel();
+    await user.click(await screen.findByRole('checkbox', { name: /Attacking midfielder/ }));
+    await user.type(screen.getByLabelText('Scouting brief (for the AI assessment)'), 'Creative forward for the half-spaces');
+    await user.click(screen.getByRole('button', { name: 'Run AI assessment' }));
+
+    expect(await screen.findByText('AI assessment is not enabled on this server.')).toBeInTheDocument();
+    expect(assessmentBodies).toHaveLength(1);
   });
 });

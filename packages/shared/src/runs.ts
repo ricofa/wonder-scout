@@ -23,7 +23,7 @@ export const RunSummarySchema = z.strictObject({
   snapshotId: z.uuid(),
   season: z.string().nullable(),
   criteria: RunCriteriaSchema.nullable(),
-  roleId: z.string(),
+  roleId: z.string().nullable(),
   evaluationDate: z.string(),
   runStatus: z.enum(RUN_STATUSES),
   scoutingOutcome: z.enum(SCOUTING_OUTCOMES).nullable(),

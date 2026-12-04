@@ -75,6 +75,10 @@ export async function saveCandidateToWatchlist(
   if (run.runStatus !== 'completed' || run.scoutingOutcome !== 'candidates_found') {
     throw new ScoutingServiceError('run_not_completed', 'only candidates of a completed run with candidates can be saved');
   }
+  // The watchlist is role-based. A discovery run has no role and no fit score, so it is not a shortlist.
+  if (run.runType !== 'tactical' || run.roleId === null) {
+    throw new ScoutingServiceError('discovery_run_not_saveable', 'discovery runs have no role and cannot be saved to the watchlist');
+  }
   const candidates = await listRunCandidates(db, run.id);
   if (!candidates.some((c) => c.playerId === input.playerId)) {
     throw new ScoutingServiceError('candidate_not_found', 'that player is not a candidate of this run');

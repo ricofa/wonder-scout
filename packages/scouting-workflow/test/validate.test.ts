@@ -152,3 +152,30 @@ describe('evidence validation rules', () => {
     if (result.ok) expect(result.assessment.methodologyRefs).toEqual(METHODOLOGY);
   });
 });
+
+describe('numerical grounding of the summary', () => {
+  const withSummary = (summary: string): AgentAssessment => ({
+    verdict: 'candidates_found',
+    candidates: [{ playerId: PLAYER_ID, summary, claims: [{ metricKey: 'passes_completed', value: 42 }] }],
+    limitations: ['Synthetic data only.'],
+    methodologyRefs: [CHUNK_ID],
+  });
+  const run = (summary: string) =>
+    validateAgentAssessment({
+      assessment: withSummary(summary),
+      snapshotId: SNAPSHOT_ID,
+      engineCandidates: engine,
+      methodology: METHODOLOGY,
+      invocations: [statsInvocation([{ key: 'passes_completed', observed: true, value: 42, sourceRecordId: 'src-1' }])],
+    });
+
+  it('accepts a summary whose numbers are the returned reading, the engine rank or the claimed value', () => {
+    expect(run('He completed 42 passes, ranked 1 on the engine list.').ok).toBe(true);
+  });
+
+  it('refuses a summary that states a figure the run never retrieved', () => {
+    const result = run('He completed 42 passes and 9 key passes.');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reasons.map((r) => r.code)).toEqual(['numeric_unverified']);
+  });
+});

@@ -71,6 +71,20 @@
       "when": 1796362616459,
       "tag": "0009_activation_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796400000000,
+      "tag": "0010_activation_amendment",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796500000000,
+      "tag": "0011_discovery_runs",
+      "breakpoints": true
     }
   ]
 }

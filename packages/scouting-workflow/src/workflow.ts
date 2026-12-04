@@ -21,6 +21,7 @@ import { KNOWLEDGE_BASE_VERSION, RagUnavailableError, type MethodologyRetriever,
 import { ROLE_REGISTRY, type RoleDefinition } from '@wonderscout/scouting-engine';
 import {
   ENGINE_LEASE_MS,
+  persistDiscoveryRun,
   requirePrincipal,
   runScouting,
   ScoutingServiceError,
@@ -28,13 +29,15 @@ import {
   type ScoutingContext,
   type ScoutingRequest,
 } from '@wonderscout/scouting-service';
-import { buildAgentPrompt, createScoutingWorkflowAgent } from './agent.js';
+import { buildAgentPrompt, buildDiscoveryAgentPrompt, createScoutingWorkflowAgent, type AssessmentKind } from './agent.js';
 import {
   AbstentionReasonSchema,
+  DiscoveryAssessmentRequestSchema,
   VerifiedAssessmentSchema,
   WorkflowRequestSchema,
   type AbstentionReason,
   type AgentAssessment,
+  type DiscoveryAssessmentRequest,
   type VerifiedAssessment,
   type WorkflowRequest,
 } from './contracts.js';
@@ -107,7 +110,7 @@ export interface WorkflowOptions {
 export type WorkflowResult = {
   runId: string;
   /** Engine outcome. Null when another request is still writing the engine phase, so no outcome is known yet. */
-  engineOutcome: PersistedRun['outcome'] | null;
+  engineOutcome: EngineRun['outcome'] | null;
   /**
    * `in_progress`: another request holds the run or the Agent attempt. Nothing was stored by this call and no model
    * was invoked by it; the caller retries with the same key.
@@ -142,12 +145,34 @@ export async function runScoutingWorkflow(
   input: unknown,
   options: WorkflowOptions = {},
 ): Promise<WorkflowResult> {
+  return withWorkflowSpan(deps, (parent) => runWorkflow(deps, ctx, input, options, parent));
+}
+
+/**
+ * Discovery-based AI assessment (Prompt 24C). Persists a position-first discovery run (no role, null fit scores), then
+ * runs the same Agent, validation and owner-checked storage as a tactical run, with discovery instructions. The run is
+ * new on every call. Real provider data needs the `assessment` read capability on the MCP connector this caller passes.
+ */
+export async function runDiscoveryAssessment(
+  deps: ScoutingWorkflowDeps,
+  ctx: ScoutingContext,
+  input: unknown,
+  options: WorkflowOptions = {},
+): Promise<WorkflowResult> {
+  return withWorkflowSpan(deps, (parent) => runDiscoveryWorkflow(deps, ctx, input, options, parent));
+}
+
+/** Opens the `scouting.workflow` span when tracing is on, and maps the outcome to the public result. */
+async function withWorkflowSpan(
+  deps: ScoutingWorkflowDeps,
+  run: (parent: TraceParent | null) => Promise<WorkflowOutcome>,
+): Promise<WorkflowResult> {
   const tracer = deps.telemetry?.tracer;
-  if (tracer === undefined) return { ...(await runWorkflow(deps, ctx, input, options, null)), traceId: null };
+  if (tracer === undefined) return { ...(await run(null)), traceId: null };
   return tracer.startActiveSpan('scouting.workflow', async (span) => {
     try {
       const { traceId, spanId } = span.spanContext();
-      const result = await runWorkflow(deps, ctx, input, options, { traceId, spanId });
+      const result = await run({ traceId, spanId });
       span.setAttributes({
         'workflow.status': result.status,
         'workflow.replayed': result.replayed,
@@ -170,6 +195,47 @@ export async function runScoutingWorkflow(
 /** Ids of the `scouting.workflow` span. The Agent run is parented to it explicitly, so one attempt is one trace. */
 type TraceParent = { traceId: string; spanId: string };
 
+/** Metric keys a discovery Agent may cite. Discovery never reads a role metric. */
+const DISCOVERY_METRIC_KEYS: readonly string[] = ['minutes'];
+
+async function runDiscoveryWorkflow(
+  deps: ScoutingWorkflowDeps,
+  ctx: ScoutingContext,
+  input: unknown,
+  options: WorkflowOptions,
+  parent: TraceParent | null,
+): Promise<WorkflowOutcome> {
+  const request = parseDiscoveryRequest(input);
+  const signal = options.signal;
+  throwIfCancelled(signal);
+
+  await guard(() => requirePrincipal(deps.db, ctx));
+  await recoverOrphanedRuns(deps.db, { userId: ctx.userId, recoveredAt: (deps.now ?? (() => new Date()))() });
+
+  throwIfCancelled(signal);
+  // Each discovery call creates its own run: there is no idempotency key, so there is nothing to replay.
+  const persisted = await traced(deps, 'scouting.discovery', { 'discovery.family_count': request.discovery.families.length }, () =>
+    guard(() =>
+      persistDiscoveryRun(deps.db, ctx, request.discovery, deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION),
+    ),
+  );
+  options.onRunReady?.(persisted.runId);
+  setActiveAttributes({ 'run.id': persisted.runId, 'run.engine_outcome': persisted.outcome });
+
+  const ownerToken = randomUUID();
+  const claim = await claimAssessmentAttempt(deps.db, {
+    runId: persisted.runId,
+    ownerToken,
+    leaseMs: deps.attemptLeaseMs ?? DEFAULT_ATTEMPT_LEASE_MS,
+  });
+  if (claim.kind === 'stored') return resultFromStored(persisted, claim.assessment, true, null);
+  if (claim.kind === 'busy') return inProgress(persisted.runId, persisted.outcome, null);
+
+  return runAttempt(deps, persisted, claim.attempt, ownerToken, { parent, signal }, (writer) =>
+    executeDiscoveryAttempt(deps, writer, persisted, request, { parent, signal }),
+  );
+}
+
 async function runWorkflow(
   deps: ScoutingWorkflowDeps,
   ctx: ScoutingContext,
@@ -188,7 +254,7 @@ async function runWorkflow(
   await recoverOrphanedRuns(deps.db, { userId: ctx.userId, recoveredAt: (deps.now ?? (() => new Date()))() });
 
   throwIfCancelled(signal);
-  let persisted: PersistedRun;
+  let persisted: EngineRun;
   try {
     persisted = await traced(deps, 'scouting.engine', { 'role.id': request.roleId }, () =>
       guard(() =>
@@ -227,8 +293,13 @@ async function runWorkflow(
   if (claim.kind === 'stored') return resultFromStored(persisted, claim.assessment, true, null);
   if (claim.kind === 'busy') return inProgress(persisted.runId, persisted.outcome, null);
 
-  return runAttempt(deps, persisted, request, claim.attempt, ownerToken, { roles, parent, signal });
+  return runAttempt(deps, persisted, claim.attempt, ownerToken, { parent, signal }, (writer) =>
+    executeAttempt(deps, writer, persisted, request, { roles, parent, signal }),
+  );
 }
+
+/** The engine phase's run identity and outcome. Both tactical and discovery runs provide it. */
+type EngineRun = Pick<PersistedRun, 'runId' | 'outcome'>;
 
 /** Everything one attempt needs to write its result: the attempt, its owner token, and its heartbeat lease. */
 interface AttemptWriter {
@@ -246,11 +317,11 @@ interface AttemptWriter {
  */
 async function runAttempt(
   deps: ScoutingWorkflowDeps,
-  persisted: PersistedRun,
-  request: WorkflowRequest,
+  persisted: EngineRun,
   attempt: ScoutingAssessmentAttempt,
   ownerToken: string,
-  context: { roles: readonly RoleDefinition[]; parent: TraceParent | null; signal: AbortSignal | undefined },
+  context: { parent: TraceParent | null; signal: AbortSignal | undefined },
+  execute: (writer: AttemptWriter) => Promise<WorkflowOutcome>,
 ): Promise<WorkflowOutcome> {
   const lease = startHeartbeat(deps.db, {
     attemptId: attempt.id,
@@ -264,7 +335,7 @@ async function runAttempt(
     if (context.parent !== null) {
       await setAttemptTraceId(deps.db, { attemptId: attempt.id, ownerToken, traceId: context.parent.traceId });
     }
-    return await executeAttempt(deps, writer, persisted, request, context);
+    return await execute(writer);
   } catch (error) {
     await releaseAssessmentAttempt(deps.db, { attemptId: attempt.id, ownerToken }).catch(() => undefined);
     throw error;
@@ -276,7 +347,7 @@ async function runAttempt(
 async function executeAttempt(
   deps: ScoutingWorkflowDeps,
   writer: AttemptWriter,
-  persisted: PersistedRun,
+  persisted: EngineRun,
   request: WorkflowRequest,
   context: { roles: readonly RoleDefinition[]; parent: TraceParent | null; signal: AbortSignal | undefined },
 ): Promise<WorkflowOutcome> {
@@ -351,14 +422,136 @@ async function executeAttempt(
   }
 
   throwIfCancelled(signal);
-  return assessWithAgent(deps, writer, persisted, request, {
-    engineCandidates,
+  const prompt = buildAgentPrompt({
+    brief: request.brief,
+    snapshotId: request.snapshotId,
+    roleId: request.roleId,
     metricKeys,
+    candidates: engineCandidates.map((c) => ({ playerId: c.playerId, rank: c.rank, fitScore: c.fitScore })),
+    methodology: passages.map(toPromptPassage),
+  });
+  return assessWithAgent(deps, writer, persisted, {
+    kind: 'tactical',
+    prompt,
+    snapshotId: request.snapshotId,
+    engineCandidates,
     methodology: passages,
     knowledgeBaseVersion: requestedKbVersion,
     signal,
     parent,
   });
+}
+
+/** Discovery attempt: the same gates as a tactical attempt, but no role, no fit scores and only `minutes` as a metric. */
+async function executeDiscoveryAttempt(
+  deps: ScoutingWorkflowDeps,
+  writer: AttemptWriter,
+  persisted: EngineRun,
+  request: DiscoveryAssessmentRequest,
+  context: { parent: TraceParent | null; signal: AbortSignal | undefined },
+): Promise<WorkflowOutcome> {
+  const { parent, signal } = context;
+  if (persisted.outcome !== 'candidates_found') {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      reasons: [outcomeReason(persisted.outcome)],
+    });
+  }
+
+  const stored = (await listRunCandidates(deps.db, persisted.runId)).slice().sort((a, b) => a.rank - b.rank);
+  if (stored.length === 0) {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      reasons: [{ code: 'missing_data', message: 'the engine returned no candidates to interpret' }],
+    });
+  }
+  // The Agent makes one tool call per candidate, so it describes at most the tool budget, in engine rank order. Every
+  // candidate stays stored on the run; only the described subset is assessed.
+  const candidates = stored.slice(0, MAX_TOOL_CALLS_PER_RUN);
+  // Discovery candidates carry no fit score; the database refuses one. Age comes from the stored coverage.
+  const engineCandidates: EngineCandidate[] = candidates.map((c) => ({
+    playerId: c.playerId,
+    rank: c.rank,
+    fitScore: null,
+    allowedMetricKeys: new Set<string>(DISCOVERY_METRIC_KEYS),
+    age: discoveryAgeOf(c.coverage),
+  }));
+
+  throwIfCancelled(signal);
+  if (writer.lease.lost()) return lostLease(writer, persisted);
+  const passages = await traced(deps, 'scouting.retrieval', { 'rag.top_k': RAG_TOP_K }, () =>
+    retrieveDiscoveryMethodology(deps, request, DISCOVERY_METRIC_KEYS),
+  );
+  const requestedKbVersion = deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION;
+  setActiveAttributes({
+    'rag.passage_count': passages.length,
+    'rag.chunk_ids': passages.map((p) => p.chunkId),
+    'rag.knowledge_base_version': requestedKbVersion,
+  });
+  if (passages.length === 0) {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      methodologyKbVersion: requestedKbVersion,
+      reasons: [{ code: 'missing_methodology', message: 'the knowledge base has no active methodology for discovery' }],
+    });
+  }
+  if (passages.some((p) => p.knowledgeBaseVersion !== requestedKbVersion)) {
+    return persistAbstention(writer, persisted, {
+      status: 'abstained',
+      modelId: NO_MODEL_ID,
+      toolCallCount: 0,
+      methodologyKbVersion: null,
+      reasons: [{ code: 'methodology_unverified', message: 'retrieved methodology does not match the requested knowledge base version' }],
+    });
+  }
+
+  throwIfCancelled(signal);
+  const prompt = buildDiscoveryAgentPrompt({
+    brief: request.brief,
+    snapshotId: request.discovery.snapshotId,
+    season: request.discovery.season,
+    families: request.discovery.families,
+    metricKeys: DISCOVERY_METRIC_KEYS,
+    candidates: engineCandidates.map((c) => ({ playerId: c.playerId, rank: c.rank })),
+    methodology: passages.map(toPromptPassage),
+  });
+  return assessWithAgent(deps, writer, persisted, {
+    kind: 'discovery',
+    prompt,
+    snapshotId: request.discovery.snapshotId,
+    engineCandidates,
+    methodology: passages,
+    knowledgeBaseVersion: requestedKbVersion,
+    signal,
+    parent,
+  });
+}
+
+async function retrieveDiscoveryMethodology(
+  deps: ScoutingWorkflowDeps,
+  request: DiscoveryAssessmentRequest,
+  metricKeys: readonly string[],
+): Promise<RagPassage[]> {
+  try {
+    return await deps.methodology.retrieve({
+      // Families and metric keys describe the lookup. No role: discovery is position-first. The brief is only a query term.
+      query: `${request.discovery.families.join(' ')}. ${metricKeys.join(' ')}. ${request.brief}`,
+      season: request.discovery.season,
+      knowledgeBaseVersion: deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION,
+      topK: RAG_TOP_K,
+    });
+  } catch (error) {
+    if (error instanceof RagUnavailableError) {
+      throw new WorkflowError('rag_unavailable', 'methodology retrieval is unavailable; retry later');
+    }
+    throw error;
+  }
 }
 
 async function retrieveMethodology(
@@ -385,8 +578,11 @@ async function retrieveMethodology(
 }
 
 type AgentStep = {
+  kind: AssessmentKind;
+  /** The Agent prompt, built by the caller from engine output only. */
+  prompt: string;
+  snapshotId: string;
   engineCandidates: EngineCandidate[];
-  metricKeys: string[];
   methodology: RagPassage[];
   /** The knowledge base version every passage was verified against; persisted with the assessment. */
   knowledgeBaseVersion: string;
@@ -397,8 +593,7 @@ type AgentStep = {
 async function assessWithAgent(
   deps: ScoutingWorkflowDeps,
   writer: AttemptWriter,
-  persisted: PersistedRun,
-  request: WorkflowRequest,
+  persisted: EngineRun,
   step: AgentStep,
 ): Promise<WorkflowOutcome> {
   const connection = await connectMcp(deps.connectMcp, step.signal);
@@ -410,15 +605,6 @@ async function assessWithAgent(
       ...(deps.maxTurns === undefined ? {} : { maxTurns: deps.maxTurns }),
       ...(telemetry === undefined ? {} : { observability: { observers: { lens: telemetry.agentObserver }, primaryTrace: 'lens' } }),
     });
-    const prompt = buildAgentPrompt({
-      brief: request.brief,
-      snapshotId: request.snapshotId,
-      roleId: request.roleId,
-      metricKeys: step.metricKeys,
-      candidates: step.engineCandidates.map((c) => ({ playerId: c.playerId, rank: c.rank, fitScore: c.fitScore })),
-      methodology: step.methodology.map((p) => ({ chunkId: p.chunkId, documentId: p.documentId, heading: p.heading, text: p.text })),
-    });
-
     // The Agent stops if the caller cancels OR the lease is lost (a newer owner holds the attempt).
     const agentSignal = step.signal === undefined ? writer.lease.signal : AbortSignal.any([step.signal, writer.lease.signal]);
     let run: { outcome: unknown; toolCalls: readonly ToolCallRecord[] };
@@ -426,7 +612,7 @@ async function assessWithAgent(
       run = await runAgentWithLimits(
         agent,
         {
-          prompt,
+          prompt: step.prompt,
           ...(step.parent === null ? {} : { trace: { traceId: step.parent.traceId, parentObservationId: step.parent.spanId } }),
         },
         {
@@ -472,7 +658,7 @@ async function assessWithAgent(
     const validation = await traced(deps, 'scouting.validation', {}, async () =>
       validateAgentAssessment({
         assessment: outcome.output as AgentAssessment,
-        snapshotId: request.snapshotId,
+        snapshotId: step.snapshotId,
         engineCandidates: step.engineCandidates,
         invocations: extractToolInvocations(outcome.messages ?? []),
         methodology: step.methodology.map(toMethodologySource),
@@ -564,7 +750,7 @@ function failureCode(error: unknown): string {
  */
 async function handleAgentFailure(
   writer: AttemptWriter,
-  persisted: PersistedRun,
+  persisted: EngineRun,
   modelId: string,
   methodologyKbVersion: string,
   signal: AbortSignal | undefined,
@@ -606,7 +792,7 @@ async function handleAgentFailure(
  */
 async function persistAssessment(
   writer: AttemptWriter,
-  persisted: PersistedRun,
+  persisted: EngineRun,
   input: {
     status: 'validated';
     modelId: string;
@@ -634,7 +820,7 @@ async function persistAssessment(
 
 async function persistAbstention(
   writer: AttemptWriter,
-  persisted: PersistedRun,
+  persisted: EngineRun,
   input: {
     status: 'abstained' | 'failed';
     modelId: string;
@@ -662,7 +848,7 @@ async function persistAbstention(
 /** The single write path for every assessment: owner-checked, atomic with completing the attempt. */
 async function storeFinal(
   writer: AttemptWriter,
-  persisted: PersistedRun,
+  persisted: EngineRun,
   row: {
     status: 'validated' | 'abstained' | 'failed';
     modelId: string;
@@ -689,13 +875,13 @@ async function storeFinal(
  * The lease was lost to a newer owner. Report that owner's stored result if it exists, otherwise in progress. This
  * call stores nothing.
  */
-async function lostLease(writer: AttemptWriter, persisted: PersistedRun): Promise<WorkflowOutcome> {
+async function lostLease(writer: AttemptWriter, persisted: EngineRun): Promise<WorkflowOutcome> {
   const stored = await findAssessmentForRun(writer.db, persisted.runId);
   if (stored !== undefined) return resultFromStored(persisted, stored, true, null);
   return inProgress(persisted.runId, persisted.outcome, writer.attemptNumber);
 }
 
-function inProgress(runId: string, engineOutcome: PersistedRun['outcome'] | null, attemptNumber: number | null): WorkflowOutcome {
+function inProgress(runId: string, engineOutcome: EngineRun['outcome'] | null, attemptNumber: number | null): WorkflowOutcome {
   return {
     runId,
     engineOutcome,
@@ -711,7 +897,7 @@ function inProgress(runId: string, engineOutcome: PersistedRun['outcome'] | null
 }
 
 function resultFromStored(
-  persisted: PersistedRun,
+  persisted: EngineRun,
   stored: ScoutingAssessment,
   replayed: boolean,
   attemptNumber: number | null,
@@ -734,7 +920,7 @@ function resultFromStored(
   return { ...base, status: 'abstained', assessment: null };
 }
 
-function outcomeReason(outcome: PersistedRun['outcome']): AbstentionReason {
+function outcomeReason(outcome: EngineRun['outcome']): AbstentionReason {
   if (outcome === 'role_not_supported') {
     return { code: 'role_not_supported', message: 'the role is disabled or not supported for this season' };
   }
@@ -815,6 +1001,27 @@ function parseRequest(input: unknown): WorkflowRequest {
     throw new WorkflowError('request_invalid', `workflow request is invalid: ${fields}`);
   }
   return parsed.data;
+}
+
+function parseDiscoveryRequest(input: unknown): DiscoveryAssessmentRequest {
+  const parsed = DiscoveryAssessmentRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    // Report field paths only; never echo the rejected values.
+    const fields = parsed.error.issues.map((issue) => issue.path.join('.') || '(root)').join(', ');
+    throw new WorkflowError('request_invalid', `discovery assessment request is invalid: ${fields}`);
+  }
+  return parsed.data;
+}
+
+/** The engine's age for a discovery candidate, read from its stored coverage. Undefined when absent. */
+function discoveryAgeOf(coverage: unknown): number | undefined {
+  if (typeof coverage !== 'object' || coverage === null) return undefined;
+  const age = (coverage as { age?: unknown }).age;
+  return typeof age === 'number' && Number.isInteger(age) ? age : undefined;
+}
+
+function toPromptPassage(p: RagPassage): { chunkId: string; documentId: string; heading: string; text: string } {
+  return { chunkId: p.chunkId, documentId: p.documentId, heading: p.heading, text: p.text };
 }
 
 function toScoutingRequest(request: WorkflowRequest, traceId: string | null): ScoutingRequest {

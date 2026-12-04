@@ -7,7 +7,7 @@
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { createDb } from '@wonderscout/db';
 import { ROLE_REGISTRY } from '@wonderscout/scouting-engine';
-import { requirePrincipal } from '@wonderscout/scouting-service';
+import { ASSESSMENT_CAPABILITY, requirePrincipal } from '@wonderscout/scouting-service';
 import { ToolError } from './errors.js';
 import { principalFromEnv } from './principal.js';
 import { SnapshotReadCache } from './read-cache.js';
@@ -37,7 +37,17 @@ try {
   fail('principal does not match an existing user');
 }
 
-const deps = { db: handle.db, ctx, cache: new SnapshotReadCache(handle.db), roles: ROLE_REGISTRY };
+const readCapability = process.env.WONDERSCOUT_MCP_READ_CAPABILITY;
+if (readCapability !== undefined && readCapability !== ASSESSMENT_CAPABILITY) {
+  await handle.close();
+  fail('read capability is not one this server may serve');
+}
+const deps = {
+  db: handle.db,
+  ctx,
+  cache: new SnapshotReadCache(handle.db, readCapability),
+  roles: ROLE_REGISTRY,
+};
 const stdio = serveStdio(() => createScoutingMcpServer(deps), {
   onerror: (error) => process.stderr.write(`[wonderscout-mcp] ${error.message}\n`),
 });

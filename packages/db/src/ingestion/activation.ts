@@ -170,3 +170,116 @@ export async function activateSnapshot(
     return updated;
   });
 }
+
+/** Canonical JSON with sorted keys. `jsonb` does not keep key order, so checksums must not depend on it. */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.keys(value as Record<string, unknown>)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify((value as Record<string, unknown>)[k])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Checksum of one activation evidence record, recorded by the amendment that supersedes it. */
+export function activationEvidenceChecksum(evidence: unknown): string {
+  return createHash('sha256').update(stableStringify(evidence)).digest('hex');
+}
+
+/** What an amendment records about the review it supersedes, so the chain of reviews can be verified. */
+export interface SupersededReview {
+  evidenceChecksum: string;
+  reviewer: string;
+  reviewedAt: string;
+  evidenceRef: string;
+  capabilities: readonly GateBCapability[];
+  llmProcessingAuthorized: boolean;
+}
+
+export type AmendedActivationEvidence = ActivationEvidence & { supersedes: SupersededReview };
+
+/**
+ * Extends the approved capabilities of an active snapshot through a new activation review. Atomic: the row is locked,
+ * the replaced evidence is written to `snapshot_activation_history` by the database, and the new evidence replaces it
+ * in the same transaction. The population must be the one already approved and must still match the snapshot's
+ * verified-DOB population, so an amendment cannot widen access to new players. Capabilities can be added, never removed.
+ */
+export async function amendActivationCapabilities(
+  db: Db,
+  snapshotId: string,
+  permission: SourcePermission | undefined,
+  gates: ActivationGates,
+): Promise<DataSnapshot> {
+  if (permission === undefined) refuse('no source permission');
+  if (!permission.scopes.includes(ACTIVATION_SCOPE)) refuse(`permission lacks the ${ACTIVATION_SCOPE} scope`);
+  if (!nonEmpty(permission.reviewer) || !nonEmpty(permission.evidenceRef)) refuse('permission lacks reviewer or evidence reference');
+  if (!nonEmpty(gates.reviewer) || !nonEmpty(gates.reviewedAt) || !nonEmpty(gates.evidenceRef)) refuse('amendment review lacks reviewer, date or evidence reference');
+  if (gates.identityReviewRecorded !== true || gates.metricValidationRecorded !== true || gates.methodologyApproved !== true) {
+    refuse('amendment lacks a recorded identity, metric or methodology review');
+  }
+  if (gates.capabilities.length === 0) refuse('no capability approved');
+  if (gates.capabilities.includes('assessment') && gates.llmProcessingAuthorized !== true) {
+    refuse('assessment requires authorized external LLM processing');
+  }
+  // Gate C stays blocked: an amendment may extend discovery and assessment only, never tactical scoring.
+  for (const capability of gates.capabilities) {
+    if (capability !== 'discovery' && capability !== 'assessment') refuse(`amendment cannot approve ${capability}`);
+  }
+  const approved = sortedPopulation(gates.approvedPopulation);
+  if (approved.length === 0) refuse('amendment must restate the approved population');
+
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(dataSnapshots).where(eq(dataSnapshots.id, snapshotId)).for('update');
+    if (!row) refuse('snapshot not found');
+    if (row.status !== 'active') refuse(`amendment requires an active snapshot; snapshot status is ${row.status}`);
+    if (permission.manifestChecksum !== row.sourceChecksum) refuse('permission is not bound to this snapshot manifest');
+    const prior = row.activationEvidence as ActivationEvidence | null;
+    if (prior === null || typeof prior !== 'object') refuse('snapshot has no activation evidence to amend');
+
+    const requested = new Set(gates.capabilities);
+    const removed = prior.capabilities.filter((c) => !requested.has(c));
+    if (removed.length > 0) refuse('an amendment cannot remove approved capabilities');
+    const added = gates.capabilities.filter((c) => !prior.capabilities.includes(c));
+    if (added.length === 0) refuse('amendment changes no capability');
+    if (approved.length !== prior.approvedPopulation.length || dobPopulationChecksum(approved) !== prior.populationChecksum) {
+      refuse('amendment must restate exactly the population already approved');
+    }
+    const current = await verifiedDobPopulation(tx, snapshotId);
+    if (dobPopulationChecksum(current) !== dobPopulationChecksum(approved)) {
+      refuse(`approved population (${approved.length}) does not match the snapshot verified-DOB population (${current.length})`);
+    }
+
+    const supersedes: SupersededReview = {
+      evidenceChecksum: activationEvidenceChecksum(prior),
+      reviewer: prior.reviewer,
+      reviewedAt: prior.reviewedAt,
+      evidenceRef: prior.evidenceRef,
+      capabilities: [...prior.capabilities],
+      llmProcessingAuthorized: prior.llmProcessingAuthorized,
+    };
+    const evidence: AmendedActivationEvidence = {
+      scopes: [...permission.scopes],
+      manifestChecksum: permission.manifestChecksum,
+      reviewer: gates.reviewer,
+      reviewedAt: gates.reviewedAt,
+      evidenceRef: gates.evidenceRef,
+      identityReviewRecorded: true,
+      metricValidationRecorded: true,
+      methodologyApproved: true,
+      capabilities: [...gates.capabilities],
+      llmProcessingAuthorized: gates.llmProcessingAuthorized,
+      approvedPopulation: approved,
+      populationChecksum: dobPopulationChecksum(approved),
+      supersedes,
+    };
+    const [updated] = await tx
+      .update(dataSnapshots)
+      .set({ activationEvidence: evidence })
+      .where(eq(dataSnapshots.id, snapshotId))
+      .returning();
+    if (!updated) refuse('snapshot amendment failed');
+    return updated;
+  });
+}

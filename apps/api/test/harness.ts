@@ -6,7 +6,7 @@ import { LexicalMethodologyRetriever, loadKnowledgeBase } from '@wonderscout/rag
 import { createApp } from '../src/app.js';
 import { createAuth, type Auth } from '../src/auth.js';
 import { parseTrustedProxies } from '../src/client-ip.js';
-import { createScoutingRunner, type DeepScoutRunner, type ScoutingRunner } from '../src/runner.js';
+import { createScoutingRunner, type DeepScoutRunner, type DiscoveryAssessmentRunner, type ScoutingRunner } from '../src/runner.js';
 import { openDb, testDatabaseUrl } from './helpers.js';
 import { ScriptedModel, answerFromEvidence, requestStatsForAllCandidates, type ScriptStep } from './scripted-model.js';
 
@@ -28,8 +28,15 @@ export interface HarnessOptions {
   deepScout?: DeepScoutRunner;
 }
 
+export interface DiscoveryCall {
+  userId: string;
+  input: unknown;
+}
+
 export interface Harness {
   app: ReturnType<typeof createApp>;
+  /** Discovery assessment calls the server made (the runner is a fake: no model, no MCP). */
+  discoveryCalls: DiscoveryCall[];
   auth: Auth;
   db: Db;
   pool: DbHandle['pool'];
@@ -62,6 +69,25 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       ...(state.timeoutMs === undefined ? {} : { timeoutMs: state.timeoutMs }),
     })(ctx, input, workflowOptions);
 
+  // Fake-data runner: records the principal and the validated body, and returns a fixed abstention. No model runs.
+  const discoveryCalls: DiscoveryCall[] = [];
+  const discoveryAssessmentRunner: DiscoveryAssessmentRunner = async (ctx, input) => {
+    discoveryCalls.push({ userId: ctx.userId, input });
+    return {
+      runId: '00000000-0000-4000-8000-0000000000d1',
+      engineOutcome: 'candidates_found',
+      status: 'abstained',
+      replayed: false,
+      assessment: null,
+      reasons: [{ code: 'insufficient_evidence', message: 'fake runner' }],
+      modelId: 'fake-discovery',
+      toolCallCount: 0,
+      methodologyKbVersion: null,
+      attemptNumber: 1,
+      traceId: null,
+    };
+  };
+
   const auth = createAuth(handle.db, {
     secret: 'api-test-secret-'.padEnd(40, 'x'),
     baseURL: options.baseURL ?? 'http://localhost:3000',
@@ -76,6 +102,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     auth,
     trustedOrigins: [ORIGIN],
     runner,
+    discoveryAssessmentRunner,
     ...(options.deepScout === undefined ? {} : { deepScout: options.deepScout }),
     trustedProxies: parseTrustedProxies(options.trustedProxies ?? []),
     peerAddress: (c) => c.req.header('x-test-peer') ?? '127.0.0.1',
@@ -87,6 +114,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     seed: 11,
   });
   return {
+    discoveryCalls,
     app,
     auth,
     db: handle.db,

@@ -49,7 +49,8 @@ export interface RunSummary {
   /** Season code of the run's snapshot, for example 2025-26. */
   season: string | null;
   criteria: RunCriteria | null;
-  roleId: string;
+  /** Null for a discovery run, which has no role. */
+  roleId: string | null;
   evaluationDate: string;
   runStatus: ScoutingRun['runStatus'];
   scoutingOutcome: ScoutingRun['scoutingOutcome'];

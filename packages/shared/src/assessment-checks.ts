@@ -119,6 +119,40 @@ export function checkSummary(summary: string): AbstentionReason[] {
   return reasons;
 }
 
+/** A number as written in free text: unsigned, optionally with decimals. Signs and digits inside words are not numbers. */
+const NUMBER_TOKEN = /(?<![\w.])\d+(?:\.\d+)?(?![\w.])/g;
+
+/**
+ * Text the numeric check does not treat as a stated value: the per-90 basis (the engine's rate convention, not a
+ * measured number), and season years or date ranges such as "2025-26".
+ */
+const NUMBER_BASIS_OR_DATE =
+  /\b(?:per|every|a)\s+90\b|\b90[- ]?min(?:ute)?s?\b|\b(?:19|20)\d{2}(?:[-/](?:19|20)?\d{2})?\b/g;
+
+/**
+ * Every number the summary states must equal one of the grounded values: the claimed values the tool returned, the
+ * engine's per-90 values and age and rank for the candidate. A number matches when it equals the grounded value rounded
+ * to the number's own decimal places. Diagnostics give only a count, never the numbers or the model text.
+ */
+export function checkSummaryNumbers(summary: string, groundedValues: readonly number[]): AbstentionReason[] {
+  const text = summary.replace(NUMBER_BASIS_OR_DATE, ' ');
+  let ungrounded = 0;
+  for (const match of text.matchAll(NUMBER_TOKEN)) {
+    const token = match[0];
+    const decimals = token.includes('.') ? (token.split('.')[1]?.length ?? 0) : 0;
+    const value = Number(token);
+    const tolerance = 0.5 * 10 ** -decimals + 1e-9;
+    if (!groundedValues.some((g) => Number.isFinite(g) && Math.abs(g - value) <= tolerance)) ungrounded += 1;
+  }
+  if (ungrounded === 0) return [];
+  return [
+    {
+      code: 'numeric_unverified',
+      message: `the summary states ${ungrounded} number${ungrounded === 1 ? '' : 's'} that the tool evidence does not contain`,
+    },
+  ];
+}
+
 /**
  * Checks a limitation against the evidence that was stored. Only a contradiction is refused: a limitation that is
  * consistent with the evidence, or about something the evidence does not record, is kept.
@@ -217,7 +251,12 @@ export function computeMeasuredComparisons(
 
 /** The text of a stored assessment that the checks need. Extra fields are ignored. */
 export interface CheckableAssessment {
-  candidates: readonly { playerId: string; summary: string; claims: readonly { metricKey: string }[] }[];
+  candidates: readonly {
+    playerId: string;
+    rank: number;
+    summary: string;
+    claims: readonly { metricKey: string; value: number }[];
+  }[];
   limitations: readonly string[];
 }
 
@@ -229,15 +268,26 @@ export interface CheckableCandidate {
 }
 
 /**
- * Re-runs the current text checks over a stored assessment, read-only. Used to flag stored text that the current rules
- * would refuse. A limitation is checked only when the normalisation of every claimed value is known.
+ * Re-runs the current text and numeric checks over a stored assessment, read-only. Used to flag stored text that the
+ * current rules would refuse; nothing is rewritten. The numeric grounding is the validator's: the candidate's rank,
+ * its claimed values, its engine per-90 values and its age. A limitation is checked only when the normalisation of
+ * every claimed value is known.
  */
 export function checkStoredAssessment(
   assessment: CheckableAssessment,
   candidates: readonly CheckableCandidate[],
 ): AbstentionReason[] {
   const reasons: AbstentionReason[] = [];
-  for (const candidate of assessment.candidates) reasons.push(...checkSummary(candidate.summary));
+  for (const candidate of assessment.candidates) {
+    const engine = candidates.find((c) => c.playerId === candidate.playerId);
+    const grounded = [
+      candidate.rank,
+      ...candidate.claims.map((claim) => claim.value),
+      ...(engine?.values.map((v) => v.normalizedValue) ?? []),
+      ...(engine?.age === null || engine?.age === undefined ? [] : [engine.age]),
+    ];
+    reasons.push(...checkSummary(candidate.summary), ...checkSummaryNumbers(candidate.summary, grounded));
+  }
 
   const normalizations: (Normalization | undefined)[] = [];
   for (const candidate of assessment.candidates) {

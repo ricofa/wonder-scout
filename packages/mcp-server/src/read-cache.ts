@@ -1,5 +1,7 @@
 import {
+  ASSESSMENT_CAPABILITY,
   dataProvenanceFor,
+  loadAssessmentSnapshot,
   loadSnapshotInputs,
   loadValidatedSnapshot,
   mapSnapshotToPlayerRecords,
@@ -18,9 +20,15 @@ type Mapped = Pick<LoadedSnapshot, 'inputs' | 'mapped' | 'dataProvenance'>;
 export class SnapshotReadCache {
   private readonly mapped = new Map<string, Promise<Mapped>>();
 
-  constructor(private readonly db: Db) {}
+  /** `capability` set to `assessment` reads through the guarded assessment path (see `loadAssessmentSnapshot`). */
+  constructor(
+    private readonly db: Db,
+    private readonly capability?: string,
+  ) {}
 
   async load(snapshotId: string): Promise<LoadedSnapshot> {
+    // Assessment reads are fresh on every call and uncached: the approved DOB population is re-checked each time.
+    if (this.capability === ASSESSMENT_CAPABILITY) return loadAssessmentSnapshot(this.db, snapshotId);
     const validated: ValidatedSnapshot = await loadValidatedSnapshot(this.db, snapshotId);
     let entry = this.mapped.get(snapshotId);
     if (entry === undefined) {

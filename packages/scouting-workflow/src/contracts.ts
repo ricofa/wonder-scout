@@ -20,6 +20,7 @@ export const METRIC_KEY_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** Inbound request contract, shared with the browser. Defined once in @wonderscout/shared. */
 export { ScoutingRequestSchema as WorkflowRequestSchema, type ScoutingRequest as WorkflowRequest } from '@wonderscout/shared';
+export { DiscoveryAssessmentRequestSchema, type DiscoveryAssessmentRequest } from '@wonderscout/shared';
 
 
 /** One numerical claim. `value` must equal the MCP reading for `metricKey`; the validator enforces that. */

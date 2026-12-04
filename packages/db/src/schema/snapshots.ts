@@ -39,6 +39,20 @@ export const dataSnapshots = pgTable(
   ],
 );
 
+/**
+ * Append-only record of each activation review an active snapshot has superseded. Written by a trigger when the evidence
+ * of an active snapshot is amended; never updated or deleted.
+ */
+export const snapshotActivationHistory = pgTable('snapshot_activation_history', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  snapshotId: uuid('snapshot_id')
+    .notNull()
+    .references(() => dataSnapshots.id, { onDelete: 'restrict' }),
+  activatedAt: timestamp('activated_at', { withTimezone: true }),
+  supersededAt: timestamp('superseded_at', { withTimezone: true }).notNull().defaultNow(),
+  activationEvidence: jsonb('activation_evidence').notNull(),
+});
+
 /** Evidence pointer to an original source row. Full raw storage only when rights permit (TDD §3.4). */
 export const sourceRecords = pgTable(
   'source_records',

@@ -24,7 +24,10 @@ export const scoutingRuns = pgTable(
       .references(() => seasons.id, { onDelete: 'restrict' }),
     evaluationDate: text('evaluation_date').notNull(),
     filters: jsonb('filters').notNull(),
-    roleId: text('role_id').notNull(),
+    /** Tactical runs name their role. Discovery runs have no role (null) and never carry a fit score. */
+    roleId: text('role_id'),
+    /** `tactical`: role-scored run. `discovery`: position-first run, no role and no fit score. */
+    runType: text('run_type', { enum: ['tactical', 'discovery'] }).notNull().default('tactical'),
     scorerVersion: text('scorer_version').notNull(),
     kbVersion: text('kb_version').notNull(),
     runStatus: runStatus('run_status').notNull().default('created'),
@@ -49,6 +52,11 @@ export const scoutingRuns = pgTable(
     check(
       'scouting_runs_outcome_only_when_completed',
       sql`${t.scoutingOutcome} IS NULL OR ${t.runStatus} = 'completed'`,
+    ),
+    check('scouting_runs_run_type_valid', sql`${t.runType} IN ('tactical', 'discovery')`),
+    check(
+      'scouting_runs_type_role_invariant',
+      sql`(${t.runType} = 'tactical' AND ${t.roleId} IS NOT NULL) OR (${t.runType} = 'discovery' AND ${t.roleId} IS NULL)`,
     ),
     check(
       'scouting_runs_completed_has_outcome',
