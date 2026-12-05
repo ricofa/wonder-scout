@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { checkLimitation, checkStoredAssessment, checkSummaryNumbers, checkSummary, computeMeasuredComparisons, type CheckableCandidate } from '../src/assessment-checks.js';
+import {
+  checkLimitation,
+  checkStoredAssessment,
+  checkSummaryNumbers,
+  checkSummary,
+  claimsAgeAbsent,
+  computeMeasuredComparisons,
+  hasDobGap,
+  populationLimitations,
+  type CheckableCandidate,
+} from '../src/assessment-checks.js';
 
 const A = '30000000-0000-4000-8000-000000000001';
 const B = '30000000-0000-4000-8000-000000000002';
@@ -124,5 +134,27 @@ describe('calculation-method wording (Prompt 25D)', () => {
 
   it('keeps a limitation that states only what the tool result contains', () => {
     expect(checkLimitation('Only the minutes metric was requested, so no other season counts were available.', ['rate_passthrough'])).toEqual([]);
+  });
+});
+
+describe('population limitations (Prompt 25E-B)', () => {
+  it('states date-of-birth gaps and exclusions as deterministic engine facts, with no Agent text', () => {
+    const lines = populationLimitations({
+      exclusions: [{ code: 'age_out_of_range' }, { code: 'below_minimum_minutes' }],
+      abstentions: Array.from({ length: 39 }, () => ({ code: 'dob_unverified' })),
+    });
+    expect(lines).toEqual([
+      '39 players could not be checked for age: date of birth is not verified, so age cannot be checked. They are not listed.',
+      '1 player left out: outside the requested age range.',
+      '1 player left out: below the minimum minutes.',
+    ]);
+    expect(hasDobGap({ exclusions: [], abstentions: [{ code: 'dob_unverified' }] })).toBe(true);
+    expect(hasDobGap({ exclusions: [{ code: 'age_out_of_range' }], abstentions: [] })).toBe(false);
+  });
+
+  it('recognises age-absence wording in its common forms, and not an analytical limitation', () => {
+    expect(claimsAgeAbsent('Thirty-nine players lack date of birth evidence.')).toBe(true);
+    expect(claimsAgeAbsent('Date of birth is not verified for some players.')).toBe(true);
+    expect(claimsAgeAbsent('Only the minutes measure was retrieved.')).toBe(false);
   });
 });

@@ -178,7 +178,7 @@ describe('DiscoveryPanel (position-first)', () => {
     await pickPosition(user, /Attacking midfielder/);
     await user.click(screen.getByRole('button', { name: 'Find players' }));
 
-    expect(await screen.findByText(/Date of birth is not verified, so age cannot be checked\./)).toBeInTheDocument();
+    expect(await screen.findByText(/date of birth is not verified, so age cannot be checked/)).toBeInTheDocument();
     expect(screen.getByText(/below the minimum minutes/)).toBeInTheDocument();
   });
 

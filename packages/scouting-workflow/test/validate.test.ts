@@ -179,3 +179,121 @@ describe('numerical grounding of the summary', () => {
     if (!result.ok) expect(result.reasons.map((r) => r.code)).toEqual(['numeric_unverified']);
   });
 });
+
+/**
+ * Prompt 25E-B. Two verified candidates with stored ages, alongside a population whose other players the engine could
+ * not check for age (date of birth not verified). The engine's population facts are deterministic; the Agent may not
+ * restate them, but its analytical limitations stay.
+ */
+describe('population-scoped limitations (Prompt 25E-B)', () => {
+  const SECOND_PLAYER_ID = randomUUID();
+  const twoCandidates: EngineCandidate[] = [
+    { playerId: PLAYER_ID, rank: 1, fitScore: null, allowedMetricKeys: new Set(['minutes_played']), age: 21 },
+    { playerId: SECOND_PLAYER_ID, rank: 2, fitScore: null, allowedMetricKeys: new Set(['minutes_played']), age: 23 },
+  ];
+  const minutesInvocation = (playerId: string): ToolInvocation => ({
+    toolCallId: `call_${playerId}`,
+    toolName: 'get_player_stats',
+    input: { playerId, snapshotId: SNAPSHOT_ID, metricKeys: ['minutes_played'] },
+    status: 'ok',
+    resultText: JSON.stringify({
+      snapshotId: SNAPSHOT_ID,
+      playerId,
+      metrics: [{ key: 'minutes_played', observed: true, value: 1240, sourceRecordId: `src-${playerId}` }],
+    }),
+  });
+  const invocations = [minutesInvocation(PLAYER_ID), minutesInvocation(SECOND_PLAYER_ID)];
+  const verifiedPair: AgentAssessment = {
+    verdict: 'candidates_found',
+    candidates: [
+      { playerId: PLAYER_ID, summary: 'Synthetic candidate reviewed.', claims: [] },
+      { playerId: SECOND_PLAYER_ID, summary: 'Synthetic candidate reviewed.', claims: [] },
+    ],
+    limitations: ['Only the minutes measure was retrieved for these candidates.'],
+    methodologyRefs: [CHUNK_ID],
+  };
+  // Thirty-nine players were not checked for age because their date of birth is not verified. The population is the
+  // engine's, so the text below restates a fact the engine already records.
+  const dobRestatement = 'Thirty-nine players lack date of birth evidence, so their age cannot be checked.';
+  const thirtyNineDobGaps = Array.from({ length: 39 }, () => ({ code: 'dob_unverified' }));
+
+  it('drops the Agent restatement and records the engine DOB fact when two verified candidates sit beside 39 DOB gaps', () => {
+    const result = validateAgentAssessment({
+      assessment: { ...verifiedPair, limitations: [dobRestatement, ...verifiedPair.limitations] },
+      snapshotId: SNAPSHOT_ID,
+      engineCandidates: twoCandidates,
+      methodology: METHODOLOGY,
+      invocations,
+      population: { exclusions: [], abstentions: thirtyNineDobGaps },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.assessment.limitations).toContain(
+      '39 players could not be checked for age: date of birth is not verified, so age cannot be checked. They are not listed.',
+    );
+    expect(result.assessment.limitations).not.toContain(dobRestatement);
+    expect(result.assessment.limitations).toContain('Only the minutes measure was retrieved for these candidates.');
+    expect(result.assessment.limitations).toContain('The engine recorded ages from 21 to 23 for the shortlisted players.');
+  });
+
+  it('still refuses an age-absence limitation when the engine recorded no date-of-birth gap (genuine contradiction)', () => {
+    const result = validateAgentAssessment({
+      assessment: { ...verifiedPair, limitations: [dobRestatement] },
+      snapshotId: SNAPSHOT_ID,
+      engineCandidates: twoCandidates,
+      methodology: METHODOLOGY,
+      invocations,
+      population: { exclusions: [{ code: 'age_out_of_range' }], abstentions: [] },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reasons.map((r) => r.code)).toEqual(['limitation_contradicts_evidence']);
+  });
+
+  it('records the population exclusions as deterministic limitations and keeps analytical limitations', () => {
+    const result = validateAgentAssessment({
+      assessment: verifiedPair,
+      snapshotId: SNAPSHOT_ID,
+      engineCandidates: twoCandidates,
+      methodology: METHODOLOGY,
+      invocations,
+      population: {
+        exclusions: [{ code: 'age_out_of_range' }, { code: 'age_out_of_range' }, { code: 'below_minimum_minutes' }],
+        abstentions: thirtyNineDobGaps,
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.assessment.limitations).toEqual(
+      expect.arrayContaining([
+        '2 players left out: outside the requested age range.',
+        '1 player left out: below the minimum minutes.',
+      ]),
+    );
+    // Engine lines come first, then the Agent's own analytical limitation.
+    expect(result.assessment.limitations.indexOf('Only the minutes measure was retrieved for these candidates.')).toBeGreaterThan(
+      result.assessment.limitations.indexOf('2 players left out: outside the requested age range.'),
+    );
+  });
+
+  it('drops a DOB restatement on an insufficient-evidence verdict and keeps the engine population lines', () => {
+    const result = validateAgentAssessment({
+      assessment: {
+        verdict: 'insufficient_evidence',
+        candidates: [],
+        limitations: [dobRestatement, 'No candidate has usable minutes evidence.'],
+        methodologyRefs: [],
+      },
+      snapshotId: SNAPSHOT_ID,
+      engineCandidates: twoCandidates,
+      methodology: METHODOLOGY,
+      invocations: [],
+      population: { exclusions: [], abstentions: thirtyNineDobGaps },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.assessment.limitations).toEqual([
+      '39 players could not be checked for age: date of birth is not verified, so age cannot be checked. They are not listed.',
+      'No candidate has usable minutes evidence.',
+    ]);
+  });
+});

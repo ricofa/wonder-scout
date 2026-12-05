@@ -22,17 +22,22 @@ export {
   type VerifiedAssessment,
 } from './assessment.js';
 export {
+  NO_POPULATION_FACTS,
   checkAgeLimitation,
   checkLimitation,
   checkStoredAssessment,
   checkSummary,
   checkSummaryNumbers,
+  claimsAgeAbsent,
   computeMeasuredComparisons,
   derivedLimitations,
+  hasDobGap,
+  populationLimitations,
   type CheckableAssessment,
   type CheckableCandidate,
   type EngineMetricValue,
   type Normalization,
+  type PopulationFacts,
 } from './assessment-checks.js';
 export {
   AVAILABILITY_REASON_CODES,

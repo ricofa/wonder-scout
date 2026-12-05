@@ -1,13 +1,18 @@
 import {
+  NO_POPULATION_FACTS,
   checkAgeLimitation,
   checkLimitation,
   checkSummary,
   checkSummaryNumbers,
+  claimsAgeAbsent,
   computeMeasuredComparisons,
   derivedLimitations,
+  hasDobGap,
+  populationLimitations,
   type AbstentionReason,
   type MeasuredComparison,
   type Normalization,
+  type PopulationFacts,
   type VerifiedAssessment,
 } from '@wonderscout/shared';
 import type { AgentAssessment } from './contracts.js';
@@ -54,10 +59,14 @@ export function validateAgentAssessment(input: {
   invocations: readonly ToolInvocation[];
   /** Methodology passages retrieved for this run. Only these chunk ids may be cited. */
   methodology: readonly MethodologySource[];
+  /** Engine facts about the whole discovered population. Absent for tactical runs. */
+  population?: PopulationFacts;
 }): ValidationResult {
   const { assessment } = input;
   const reasons: AbstentionReason[] = [];
   const byId = new Map(input.engineCandidates.map((c) => [c.playerId, c]));
+  const population = input.population ?? NO_POPULATION_FACTS;
+  const populationDobGap = hasDobGap(population);
 
   // Methodology citations: every cited chunk must be one this run retrieved; a candidates verdict must cite some.
   const retrieved = new Map(input.methodology.map((m) => [m.chunkId, m]));
@@ -76,12 +85,13 @@ export function validateAgentAssessment(input: {
 
   if (assessment.verdict === 'insufficient_evidence') {
     if (reasons.length > 0) return { ok: false, reasons };
+    const limitations = composeLimitations(population, [], assessment.limitations, populationDobGap);
     return {
       ok: true,
       assessment: {
         verdict: 'insufficient_evidence',
         candidates: [],
-        limitations: assessment.limitations,
+        limitations,
         methodologyRefs,
         comparisons: [],
       },
@@ -163,26 +173,61 @@ export function validateAgentAssessment(input: {
   const everyCandidateHasAge = input.engineCandidates.every((c) => c.age !== undefined);
   for (const limitation of assessment.limitations) {
     reasons.push(...checkLimitation(limitation, knownNormalizations));
+    // An age-absence limitation is a restatement, not a contradiction, when the engine recorded a date-of-birth gap for
+    // a player in the population. The engine line states that fact, so the Agent's copy is dropped (see composeLimitations).
+    if (restatesPopulationGap(limitation, everyCandidateHasAge, populationDobGap)) continue;
     reasons.push(...checkAgeLimitation(limitation, everyCandidateHasAge));
   }
 
   if (reasons.length > 0) return { ok: false, reasons };
 
-  const limitations = [...assessment.limitations];
   const ages = everyCandidateHasAge ? input.engineCandidates.map((c) => c.age as number) : null;
-  for (const line of derivedLimitations(knownNormalizations, ages)) {
-    if (!limitations.includes(line)) limitations.push(line);
-  }
   return {
     ok: true,
     assessment: {
       verdict: assessment.verdict,
       candidates: verified,
-      limitations,
+      limitations: composeLimitations(
+        population,
+        derivedLimitations(knownNormalizations, ages),
+        assessment.limitations,
+        populationDobGap && everyCandidateHasAge,
+      ),
       methodologyRefs,
       comparisons: computeComparisons(input.engineCandidates),
     },
   };
+}
+
+/**
+ * True when an Agent limitation only says age or date-of-birth evidence is absent, and the engine recorded a
+ * date-of-birth gap for the population. Such a limitation is dropped: it repeats an engine fact instead of contradicting
+ * the candidates' stored ages. Without a gap it stays a contradiction and is refused.
+ */
+function restatesPopulationGap(limitation: string, everyCandidateHasAge: boolean, populationDobGap: boolean): boolean {
+  return everyCandidateHasAge && populationDobGap && claimsAgeAbsent(limitation);
+}
+
+/**
+ * The stored limitations, in order: deterministic population facts from the engine, then the engine's candidate-level
+ * facts, then the Agent's own analytical limitations. Duplicates are removed. Agent age-absence restatements are dropped
+ * when they are already recorded by the engine.
+ */
+function composeLimitations(
+  population: PopulationFacts,
+  candidateLines: readonly string[],
+  agentLimitations: readonly string[],
+  dropAgeAbsence: boolean,
+): string[] {
+  const out: string[] = [];
+  for (const line of [...populationLimitations(population), ...candidateLines]) {
+    if (!out.includes(line)) out.push(line);
+  }
+  for (const line of agentLimitations) {
+    if (dropAgeAbsence && claimsAgeAbsent(line)) continue;
+    if (!out.includes(line)) out.push(line);
+  }
+  return out;
 }
 
 /**

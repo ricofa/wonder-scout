@@ -188,7 +188,7 @@ export function checkLimitation(limitation: string, normalizations: readonly Nor
 
 /** A limitation that says age or date-of-birth evidence is absent or was not retrieved. */
 const CLAIMS_AGE_ABSENT =
-  /\b(?:no|without|missing|lack(?:ed|ing)? of)\b[^.]{0,40}\b(?:age(?![-\w])|date[- ]of[- ]birth|dob)\b|\b(?:age(?![-\w])|date[- ]of[- ]birth|dob)\b[^.]{0,40}\b(?:not|never)\s+(?:retrieved|available|provided|found|recorded|supplied)\b/i;
+  /\b(?:no|without|missing|absent|lacks?|lacking|lack of)\b[^.]{0,40}\b(?:age(?![-\w])|date[- ]of[- ]birth|dob)\b|\b(?:age(?![-\w])|date[- ]of[- ]birth|dob)\b[^.]{0,40}\b(?:not|never|un)\s*(?:retrieved|available|provided|found|recorded|supplied|verified)\b|\b(?:age(?![-\w])|date[- ]of[- ]birth|dob)\b[^.]{0,40}\bcannot be checked\b|\b(?:cannot|could not|can't) be checked for age\b/i;
 
 /**
  * Checks a limitation about age against the engine's stored age. Refused only when every shortlisted player has an
@@ -316,4 +316,64 @@ export function checkStoredAssessment(
     reasons.push(...checkLimitation(limitation, known), ...checkAgeLimitation(limitation, everyCandidateHasAge));
   }
   return reasons;
+}
+
+/** Engine facts about the whole discovered population, not the described candidates. Written by the system only. */
+export interface PopulationFacts {
+  /** Players left out of the list by an engine rule, with the rule's code. */
+  exclusions: readonly { code: string }[];
+  /** Players the engine could not fully check, with the reason code. */
+  abstentions: readonly { code: string }[];
+}
+
+export const NO_POPULATION_FACTS: PopulationFacts = { exclusions: [], abstentions: [] };
+
+/** Abstention codes that mean the date of birth is unverified or invalid, so age cannot be checked for that player. */
+const DOB_GAP_CODES: ReadonlySet<string> = new Set(['dob_unverified', 'dob_invalid']);
+
+const EXCLUSION_LIMITATION: Record<string, string> = {
+  age_out_of_range: 'outside the requested age range',
+  below_minimum_minutes: 'below the minimum minutes',
+};
+
+function playerNoun(n: number): string {
+  return n === 1 ? 'player' : 'players';
+}
+
+/** True when the engine recorded a date-of-birth gap for at least one player in the population. */
+export function hasDobGap(population: PopulationFacts): boolean {
+  return population.abstentions.some((a) => DOB_GAP_CODES.has(a.code));
+}
+
+/**
+ * True when a limitation says age or date-of-birth evidence is absent. Shared by the validator and the population rule,
+ * so both use one definition of an age-absence claim.
+ */
+export function claimsAgeAbsent(limitation: string): boolean {
+  return CLAIMS_AGE_ABSENT.test(limitation);
+}
+
+/**
+ * Deterministic population limitations from engine evidence: how many players were left out or could not be checked,
+ * and why. They are generated here, never by the Agent, and are placed before the Agent's own limitations.
+ */
+export function populationLimitations(population: PopulationFacts): string[] {
+  const lines: string[] = [];
+  const dob = population.abstentions.filter((a) => DOB_GAP_CODES.has(a.code)).length;
+  if (dob > 0) {
+    lines.push(
+      `${dob} ${playerNoun(dob)} could not be checked for age: date of birth is not verified, so age cannot be checked. They are not listed.`,
+    );
+  }
+  const otherAbstentions = population.abstentions.length - dob;
+  if (otherAbstentions > 0) {
+    lines.push(`${otherAbstentions} ${playerNoun(otherAbstentions)} could not be checked reliably and are not listed.`);
+  }
+  const byCode = new Map<string, number>();
+  for (const e of population.exclusions) byCode.set(e.code, (byCode.get(e.code) ?? 0) + 1);
+  for (const [code, n] of byCode) {
+    const reason = EXCLUSION_LIMITATION[code] ?? 'excluded by an engine rule';
+    lines.push(`${n} ${playerNoun(n)} left out: ${reason}.`);
+  }
+  return lines;
 }

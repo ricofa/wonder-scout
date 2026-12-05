@@ -49,8 +49,8 @@ const PROVENANCE_TEXT: Record<DiscoveryResult['dataProvenance'], string> = {
 
 /** Plain-language reasons for the server's codes. Unknown codes get a neutral line, never a raw code in the main view. */
 const ABSTENTION_TEXT: Record<string, string> = {
-  dob_unverified: 'Date of birth is not verified, so age cannot be checked.',
-  invalid_minutes: 'Minutes could not be read reliably.',
+  dob_unverified: 'date of birth is not verified, so age cannot be checked',
+  invalid_minutes: 'minutes could not be read reliably',
 };
 const EXCLUSION_TEXT: Record<string, string> = {
   age_out_of_range: 'outside the age range',

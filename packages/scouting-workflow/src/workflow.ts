@@ -42,6 +42,7 @@ import {
   type VerifiedAssessment,
   type WorkflowRequest,
 } from './contracts.js';
+import type { PopulationFacts } from '@wonderscout/shared';
 import { WorkflowError, type WorkflowErrorCode } from './errors.js';
 import type { McpConnection, McpConnector } from './mcp-connector.js';
 import {
@@ -246,8 +247,12 @@ async function runDiscoveryWorkflow(
   if (claim.kind === 'stored') return resultFromStored(persisted, claim.assessment, true, null);
   if (claim.kind === 'busy') return inProgress(persisted.runId, persisted.outcome, null);
 
+  const population: PopulationFacts = {
+    exclusions: persisted.discovery.exclusions,
+    abstentions: persisted.discovery.abstentions,
+  };
   return runAttempt(deps, persisted, claim.attempt, ownerToken, { parent, signal }, (writer) =>
-    executeDiscoveryAttempt(deps, writer, persisted, request, { parent, signal }),
+    executeDiscoveryAttempt(deps, writer, persisted, request, { parent, signal, population }),
   );
 }
 
@@ -463,9 +468,9 @@ async function executeDiscoveryAttempt(
   writer: AttemptWriter,
   persisted: EngineRun,
   request: DiscoveryAssessmentRequest,
-  context: { parent: TraceParent | null; signal: AbortSignal | undefined },
+  context: { parent: TraceParent | null; signal: AbortSignal | undefined; population: PopulationFacts },
 ): Promise<WorkflowOutcome> {
-  const { parent, signal } = context;
+  const { parent, signal, population } = context;
   if (persisted.outcome !== 'candidates_found') {
     return persistAbstention(writer, persisted, {
       status: 'abstained',
@@ -547,6 +552,7 @@ async function executeDiscoveryAttempt(
     knowledgeBaseVersion: requestedKbVersion,
     signal,
     parent,
+    population,
   });
 }
 
@@ -600,6 +606,8 @@ type AgentStep = {
   prompt: string;
   snapshotId: string;
   engineCandidates: EngineCandidate[];
+  /** Engine facts about the whole discovered population, checked against the Agent's limitations. Discovery only. */
+  population?: PopulationFacts;
   methodology: RagPassage[];
   /** The knowledge base version every passage was verified against; persisted with the assessment. */
   knowledgeBaseVersion: string;
@@ -686,6 +694,7 @@ async function assessWithAgent(
         engineCandidates: step.engineCandidates,
         invocations: extractToolInvocations(outcome.messages ?? []),
         methodology: step.methodology.map(toMethodologySource),
+        ...(step.population === undefined ? {} : { population: step.population }),
       }),
     );
     if (!validation.ok) {
