@@ -1,4 +1,9 @@
-import type { Db } from '@wonderscout/db';
+import {
+  listPlayerSeasonStatsForPlayers,
+  listPlayersByIds,
+  listTeamsByIds,
+  type Db,
+} from '@wonderscout/db';
 import { DiscoveryRequestSchema, exactLabelsFor, resolveMinutes, type DiscoveryRequest } from '@wonderscout/shared';
 import { discoverCandidates, PROVIDER_PROVENANCE, type DiscoveredPlayer, type DiscoveryOutput } from '@wonderscout/scouting-engine';
 import { requirePrincipal, type ScoutingContext } from './context.js';
@@ -12,6 +17,8 @@ export { DISCOVERY_CAPABILITY } from './constants.js';
 
 /** One discovered player and the stored records it was built from. */
 export interface DiscoveredCandidate extends DiscoveredPlayer {
+  displayName: string | null;
+  teamName: string | null;
   evidence: {
     positionSourceRecordId: string;
     dobEvidenceRef: string | null;
@@ -54,13 +61,34 @@ export async function runDiscovery(db: Db, ctx: ScoutingContext, input: unknown)
     minMinutes: minimumMinutes,
   });
   const byId = new Map(loaded.players.map((p) => [p.playerId, p]));
+  const playerIds = output.candidates.map((c) => c.playerId);
+  const names = new Map((await listPlayersByIds(db, playerIds)).map((p) => [p.id, p.displayName]));
+  const teams = await teamNamesFor(db, { seasonId: loaded.snapshot.seasonId, snapshotId: loaded.snapshot.id, playerIds });
   const candidates: DiscoveredCandidate[] = output.candidates.map((c) => {
     const source = byId.get(c.playerId);
     if (!source) throw new ScoutingServiceError('snapshot_inconsistent', `candidate ${c.playerId} has no population record`);
     return {
       ...c,
+      displayName: names.get(c.playerId) ?? null,
+      teamName: teams.get(c.playerId) ?? null,
       evidence: { positionSourceRecordId: source.positionSourceRecordId, dobEvidenceRef: source.dobEvidenceRef, minutes: source.minutesEvidence },
     };
   });
   return { ...output, candidates, snapshotId: loaded.snapshot.id, season: loaded.seasonCode, minimumMinutes, dataProvenance: loaded.dataProvenance };
+}
+
+/** Team names of the given players in the snapshot's season. A player with no team row gets no entry. */
+async function teamNamesFor(
+  db: Db,
+  input: { seasonId: string; snapshotId: string; playerIds: readonly string[] },
+): Promise<Map<string, string>> {
+  const rows = await listPlayerSeasonStatsForPlayers(db, input);
+  const teamIds = [...new Set(rows.map((r) => r.teamId).filter((id): id is string => id !== null))];
+  const teams = new Map((await listTeamsByIds(db, teamIds)).map((t) => [t.id, t.canonicalName]));
+  const out = new Map<string, string>();
+  for (const row of rows) {
+    const name = row.teamId === null ? undefined : teams.get(row.teamId);
+    if (name !== undefined && !out.has(row.playerId)) out.set(row.playerId, name);
+  }
+  return out;
 }

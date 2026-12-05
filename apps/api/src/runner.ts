@@ -33,6 +33,11 @@ export const MCP_ENTRY_PATH = join(
 /** Same budgets as the live workflow test, so the production path is the one that was verified live. */
 export const PRODUCTION_MAX_TOKENS = 1500;
 export const PRODUCTION_MAX_TURNS = 20;
+/**
+ * Output budget of one AI assessment (Prompt 25E). 1500 tokens truncated a 3-candidate assessment mid-JSON. Configurable
+ * with ASSESSMENT_MAX_OUTPUT_TOKENS; the gateway must accept the value.
+ */
+export const PRODUCTION_ASSESSMENT_MAX_TOKENS = 4096;
 
 /**
  * Runs one scouting request for a server-resolved principal. The HTTP layer never builds the context from the body.
@@ -92,6 +97,7 @@ export interface AgentConfig {
   openaiApiKey?: string | undefined;
   openaiBaseUrl?: string | undefined;
   openaiModelId?: string | undefined;
+  assessmentMaxOutputTokens?: number | undefined;
 }
 
 /** Builds the Lens exporter from complete settings, or returns undefined when Lens is not configured. */
@@ -158,6 +164,7 @@ export function createConfiguredDiscoveryAssessmentRunner(
     model,
     databaseUrl,
     methodology,
+    maxTokens: agent.assessmentMaxOutputTokens ?? PRODUCTION_ASSESSMENT_MAX_TOKENS,
     ...(telemetry === undefined ? {} : { telemetry }),
   });
 }

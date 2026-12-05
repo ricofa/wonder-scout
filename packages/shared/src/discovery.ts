@@ -59,6 +59,10 @@ export const DiscoveryRequestSchema = z
 
 export type DiscoveryRequest = z.infer<typeof DiscoveryRequestSchema>;
 
+/** Candidate counts an AI assessment may describe, and the default. The tool budget (5 calls) bounds the upper value. */
+export const ASSESSMENT_CANDIDATE_LIMITS = [3, 5] as const;
+export const DEFAULT_ASSESSMENT_CANDIDATE_LIMIT = 3;
+
 /**
  * Discovery-based AI assessment request (Prompt 24C). The discovery selection plus the user's brief. The brief is user
  * text: it is only a query term and a prompt field, never a filter or a score.
@@ -66,9 +70,39 @@ export type DiscoveryRequest = z.infer<typeof DiscoveryRequestSchema>;
 export const DiscoveryAssessmentRequestSchema = z.strictObject({
   discovery: DiscoveryRequestSchema,
   brief: z.string().trim().min(BRIEF_MIN_LENGTH).max(BRIEF_MAX_LENGTH),
+  /** How many of the discovered candidates the AI assessment describes. Discovery itself is never capped by this. */
+  candidateLimit: z.union([z.literal(3), z.literal(5)]).default(DEFAULT_ASSESSMENT_CANDIDATE_LIMIT),
 });
 
 export type DiscoveryAssessmentRequest = z.infer<typeof DiscoveryAssessmentRequestSchema>;
+
+/** One discovered candidate. `evidence` mirrors the stored record references (position, date of birth, minutes). */
+export const DiscoveryCandidateSchema = z.strictObject({
+  playerId: z.string(),
+  /** Canonical name from the player record, or null when none is stored. */
+  displayName: z.string().nullable(),
+  /** Team of the snapshot's season row, or null when no row records a team. */
+  teamName: z.string().nullable(),
+  position: z.string(),
+  minutes: z.number(),
+  age: z.int(),
+  evidence: z.strictObject({
+    positionSourceRecordId: z.string(),
+    dobEvidenceRef: z.string().nullable(),
+    minutes: z.strictObject({
+      sourceNamespace: z.string(),
+      aggregation: z.strictObject({
+        formula: z.string(),
+        aggregationPolicy: z.string().optional(),
+        calculationVersion: z.string(),
+        metricVersion: z.number(),
+      }),
+      sourceRecordIds: z.array(z.string()),
+      matchRowCount: z.int().min(0),
+    }),
+  }),
+});
+export type DiscoveryCandidate = z.infer<typeof DiscoveryCandidateSchema>;
 
 /** Response contract of POST /api/scouting/discovery. Read-only: nothing is persisted. */
 export const DiscoveryResultSchema = z.strictObject({
@@ -76,9 +110,7 @@ export const DiscoveryResultSchema = z.strictObject({
   season: z.string(),
   minimumMinutes: z.int().min(0),
   dataProvenance: z.enum(['synthetic-fixture', 'provider-data']),
-  candidates: z.array(
-    z.strictObject({ playerId: z.string(), position: z.string(), minutes: z.number(), age: z.int() }),
-  ),
+  candidates: z.array(DiscoveryCandidateSchema),
   exclusions: z.array(z.strictObject({ playerId: z.string(), code: z.string() })),
   abstentions: z.array(
     z.strictObject({

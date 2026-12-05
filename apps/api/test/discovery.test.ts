@@ -28,6 +28,21 @@ describe('position-first discovery API', () => {
     expect(res.status).toBeLessThan(500);
   });
 
+  it('returns a result the shared contract accepts for a signed-in principal (Prompt 25E regression)', async () => {
+    const res = await call(h, 'POST', '/api/scouting/discovery', {
+      cookie: alice.cookie,
+      body: { snapshotId: h.snapshot.snapshot.id, season: '2025-26', families: ['FW', 'AMF'], evaluationDate: '2026-06-30', ageMin: 16, ageMax: 25, minutes: 450 },
+    });
+    expect(res.status).toBe(200);
+    const data = ((await res.json()) as Envelope<unknown>).data;
+    const parsed = DiscoveryResultSchema.safeParse(data);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.candidates.length).toBeGreaterThan(0);
+      expect(parsed.data.minimumMinutes).toBe(450);
+    }
+  });
+
   it('refuses a snapshot that does not exist', async () => {
     const res = await call(h, 'POST', '/api/scouting/discovery', {
       cookie: alice.cookie,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createUser, type DbHandle, type User } from '@wonderscout/db';
-import { exactLabelsFor } from '@wonderscout/shared';
+import { DiscoveryResultSchema, exactLabelsFor } from '@wonderscout/shared';
 import { runDiscovery } from '../src/discovery.js';
 import { assertCapabilityPermitted } from '../src/guards.js';
 import { ScoutingServiceError } from '../src/errors.js';
@@ -45,6 +45,17 @@ describe('runDiscovery (position-first, no role)', () => {
     for (const c of result.candidates) {
       expect(labels.has(c.position)).toBe(true);
       expect(c.minutes).toBeGreaterThanOrEqual(900);
+    }
+  });
+
+  it('returns a response the shared DiscoveryResultSchema accepts after a JSON round-trip (Prompt 25E regression)', async () => {
+    const result = await runDiscovery(handle.db, ctx, { snapshotId: main.snapshot.id, season: '2025-26', families: ['AMF'], ...BASE });
+    expect(result.candidates.length).toBeGreaterThan(0);
+    const parsed = DiscoveryResultSchema.safeParse(JSON.parse(JSON.stringify(result)));
+    expect(parsed.success).toBe(true);
+    for (const c of result.candidates) {
+      expect(c.displayName === null || typeof c.displayName === 'string').toBe(true);
+      expect(c.teamName === null || typeof c.teamName === 'string').toBe(true);
     }
   });
 

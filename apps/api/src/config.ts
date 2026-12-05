@@ -144,6 +144,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       openaiApiKey: optional(env, 'OPENAI_API_KEY'),
       openaiBaseUrl: optional(env, 'OPENAI_BASE_URL'),
       openaiModelId: optional(env, 'OPENAI_MODEL_ID'),
+      assessmentMaxOutputTokens: intSetting(env, 'ASSESSMENT_MAX_OUTPUT_TOKENS', 4096),
     },
     qdrant: {
       url: required(env, 'QDRANT_URL'),

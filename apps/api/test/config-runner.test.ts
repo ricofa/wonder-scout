@@ -13,6 +13,19 @@ const BASE_ENV = {
 };
 
 describe('API configuration', () => {
+
+describe('assessment output budget configuration (Prompt 25E)', () => {
+  it('defaults the AI assessment output limit to 4096 tokens and accepts an override', () => {
+    expect(loadConfig({ ...BASE_ENV }).agent.assessmentMaxOutputTokens).toBe(4096);
+    expect(loadConfig({ ...BASE_ENV, ASSESSMENT_MAX_OUTPUT_TOKENS: '6000' }).agent.assessmentMaxOutputTokens).toBe(6000);
+  });
+
+  it('refuses a non-positive or non-integer assessment output limit', () => {
+    expect(() => loadConfig({ ...BASE_ENV, ASSESSMENT_MAX_OUTPUT_TOKENS: '0' })).toThrow(/ASSESSMENT_MAX_OUTPUT_TOKENS/);
+    expect(() => loadConfig({ ...BASE_ENV, ASSESSMENT_MAX_OUTPUT_TOKENS: 'lots' })).toThrow(/ASSESSMENT_MAX_OUTPUT_TOKENS/);
+  });
+});
+
   it('requires the Qdrant URL and key in every environment, so retrieval never silently degrades', () => {
     expect(() => loadConfig({ ...BASE_ENV, QDRANT_URL: undefined })).toThrow(/QDRANT_URL is required/);
     expect(() => loadConfig({ ...BASE_ENV, QDRANT_API_KEY: '' })).toThrow(/QDRANT_API_KEY is required/);

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { CatalogResponse } from '@wonderscout/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,29 @@ const catalog: CatalogResponse = {
   roles: [],
 };
 
+/** A candidate in the shape the API really returns (name, club, and the stored evidence references). */
+function candidateRow(overrides: Record<string, unknown> = {}) {
+  return {
+    playerId: PLAYER_ID,
+    displayName: 'Sample Forward',
+    teamName: 'Sample FC',
+    position: 'AMC',
+    minutes: 1200,
+    age: 22,
+    evidence: {
+      positionSourceRecordId: 'rec-position-1',
+      dobEvidenceRef: 'dob-ref-1',
+      minutes: {
+        sourceNamespace: 'provider-test',
+        aggregation: { formula: 'sum', aggregationPolicy: 'per-match', calculationVersion: '1', metricVersion: 1 },
+        sourceRecordIds: ['match-1', 'match-2'],
+        matchRowCount: 2,
+      },
+    },
+    ...overrides,
+  };
+}
+
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify({ data, request_id: 'req-1' }), { status, headers: { 'content-type': 'application/json' } });
 }
@@ -44,12 +67,27 @@ let assessmentBodies: unknown[] = [];
 let assessmentReply: 'validated' | 'disabled' = 'validated';
 /** The catalog the next call returns. Tests replace it to cover other snapshots. */
 let catalogBody: CatalogResponse = catalog;
+/** The discovery answer for the next call. Tests replace it to cover other shapes. */
+let discoveryBody: unknown = null;
+
+function defaultDiscoveryBody() {
+  return {
+    snapshotId: SNAPSHOT_ID,
+    season: '2025-26',
+    minimumMinutes: 900,
+    dataProvenance: 'provider-data',
+    candidates: [candidateRow()],
+    exclusions: [{ playerId: 'p-2', code: 'below_minimum_minutes' }],
+    abstentions: [{ playerId: 'p-3', outcome: 'insufficient_evidence', code: 'dob_unverified', metricKey: null, detail: 'no dob' }],
+  };
+}
 
 beforeEach(() => {
   bodies = [];
   assessmentBodies = [];
   assessmentReply = 'validated';
   catalogBody = catalog;
+  discoveryBody = null;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.includes('/api/scouting/catalog')) return json(catalogBody);
@@ -68,7 +106,7 @@ beforeEach(() => {
         replayed: false,
         assessment: {
           verdict: 'candidates_found',
-          candidates: [{ playerId: PLAYER_ID, rank: 1, fitScore: null, summary: 'Stored summary.', claims: [], }],
+          candidates: [{ playerId: PLAYER_ID, rank: 1, fitScore: null, summary: 'Stored summary.', claims: [] }],
           limitations: [],
           methodologyRefs: [],
           comparisons: [],
@@ -78,15 +116,7 @@ beforeEach(() => {
     }
     if (url.includes('/api/scouting/discovery') && init?.method === 'POST') {
       bodies.push(JSON.parse(String(init.body)));
-      return json({
-        snapshotId: SNAPSHOT_ID,
-        season: '2025-26',
-        minimumMinutes: 900,
-        dataProvenance: 'provider-data',
-        candidates: [{ playerId: PLAYER_ID, position: 'AMC', minutes: 1200, age: 22 }],
-        exclusions: [{ playerId: 'p-2', code: 'below_minimum_minutes' }],
-        abstentions: [],
-      });
+      return json(discoveryBody ?? defaultDiscoveryBody());
     }
     return json({}, 404);
   });
@@ -105,6 +135,11 @@ function renderPanel() {
   );
 }
 
+/** Toggles a pitch position. Each pitch button's name starts with its code and includes the position word. */
+async function pickPosition(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+  await user.click(await screen.findByRole('button', { name }));
+}
+
 describe('DiscoveryPanel (position-first)', () => {
   it('requires a position, then sends the default 900-minute floor and shows provider provenance', async () => {
     const user = userEvent.setup();
@@ -112,21 +147,57 @@ describe('DiscoveryPanel (position-first)', () => {
     const find = await screen.findByRole('button', { name: 'Find players' });
     expect(find).toBeDisabled();
 
-    await user.click(screen.getByRole('checkbox', { name: /Attacking midfielder/ }));
+    await pickPosition(user, /Attacking midfielder/);
     await user.click(find);
 
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ snapshotId: SNAPSHOT_ID, season: '2025-26', families: ['AMF'], minutes: 900, evaluationDate: '2026-05-31' });
     expect(await screen.findByText(/Provider data\. Not validated for scoring\./)).toBeInTheDocument();
-    expect(screen.getByText(PLAYER_ID)).toBeInTheDocument();
-    expect(screen.getByText('AMC')).toBeInTheDocument();
   });
 
-  it('runs the AI assessment only on click, sends the brief, and shows the stored result once', async () => {
+  it('shows the canonical name, club, position, age and minutes of each valid candidate', async () => {
     const user = userEvent.setup();
     renderPanel();
-    await user.click(await screen.findByRole('checkbox', { name: /Attacking midfielder/ }));
-    await user.type(screen.getByLabelText('Scouting brief (for the AI assessment)'), 'Creative forward for the half-spaces');
+    await pickPosition(user, /Attacking midfielder/);
+    await user.click(screen.getByRole('button', { name: 'Find players' }));
+
+    const row = (await screen.findByText('Sample Forward')).closest('tr');
+    expect(row).not.toBeNull();
+    const cells = within(row!);
+    expect(cells.getByText('Sample FC')).toBeInTheDocument();
+    expect(cells.getByText('AMC')).toBeInTheDocument();
+    expect(cells.getByText('22')).toBeInTheDocument();
+    expect(cells.getByText('1200')).toBeInTheDocument();
+    // The raw player identifier is not shown in the results table; it stays in the technical details.
+    expect(within(screen.getByRole('table')).queryByText(PLAYER_ID)).not.toBeInTheDocument();
+  });
+
+  it('explains excluded and unverified players in plain words, not as raw codes', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await pickPosition(user, /Attacking midfielder/);
+    await user.click(screen.getByRole('button', { name: 'Find players' }));
+
+    expect(await screen.findByText(/Date of birth is not verified, so age cannot be checked\./)).toBeInTheDocument();
+    expect(screen.getByText(/below the minimum minutes/)).toBeInTheDocument();
+  });
+
+  it('shows a clear message when the response does not match the contract, instead of a generic failure', async () => {
+    const user = userEvent.setup();
+    discoveryBody = { ...defaultDiscoveryBody(), candidates: [{ playerId: PLAYER_ID, position: 'AMC', minutes: 1, age: 20, unexpected: true }] };
+    renderPanel();
+    await pickPosition(user, /Attacking midfielder/);
+    await user.click(screen.getByRole('button', { name: 'Find players' }));
+
+    expect(await screen.findByText(/did not match the expected format/)).toBeInTheDocument();
+    expect(screen.queryByText('Discovery could not run. Check the criteria and try again.')).not.toBeInTheDocument();
+  });
+
+  it('runs the AI assessment only on click, sends the brief and the default 3-candidate limit, and shows the stored result once', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await pickPosition(user, /Attacking midfielder/);
+    await user.type(screen.getByLabelText('Scouting brief'), 'Creative forward for the half-spaces');
     expect(assessmentBodies).toHaveLength(0);
 
     await user.click(screen.getByRole('button', { name: 'Run AI assessment' }));
@@ -136,15 +207,39 @@ describe('DiscoveryPanel (position-first)', () => {
     expect(assessmentBodies).toHaveLength(1);
     expect(assessmentBodies[0]).toMatchObject({
       brief: 'Creative forward for the half-spaces',
+      candidateLimit: 3,
       discovery: { families: ['AMF'], minutes: 900, snapshotId: SNAPSHOT_ID },
     });
     // The assessment is a separate action: it does not fire the discovery list request on its own.
     expect(bodies).toHaveLength(0);
   });
 
+  it('sends a 5-candidate limit when the user chooses 5, and never changes the discovery request', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await pickPosition(user, /Attacking midfielder/);
+    await user.type(screen.getByLabelText('Scouting brief'), 'Creative forward for the half-spaces');
+    await user.click(screen.getByRole('radio', { name: '5' }));
+    await user.click(screen.getByRole('button', { name: 'Run AI assessment' }));
+
+    await waitFor(() => expect(assessmentBodies).toHaveLength(1));
+    expect(assessmentBodies[0]).toMatchObject({ candidateLimit: 5 });
+  });
+
   it('keeps the assessment button disabled until a position is chosen', async () => {
     renderPanel();
     expect(await screen.findByRole('button', { name: 'Run AI assessment' })).toBeDisabled();
+  });
+
+  it('exposes position and minutes as pressed or checked controls, not native checkboxes or radios', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const forward = await screen.findByRole('button', { name: /Forward/ });
+    expect(forward).toHaveAttribute('aria-pressed', 'false');
+    await user.click(forward);
+    expect(forward).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('radio', { name: /900 · default/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
   it('defaults to provider data, shows its source and date, and shows no synthetic banner', async () => {
@@ -178,7 +273,7 @@ describe('DiscoveryPanel (position-first)', () => {
     };
     renderPanel();
     expect(await screen.findByText(/No season has available data for position discovery/)).toBeInTheDocument();
-    await user.click(screen.getByRole('checkbox', { name: /Attacking midfielder/ }));
+    await pickPosition(user, /Attacking midfielder/);
     await user.click(screen.getByRole('button', { name: 'Find players' }));
     expect(await screen.findByText('Choose a season with available data.')).toBeInTheDocument();
     expect(bodies).toHaveLength(0);
@@ -189,8 +284,8 @@ describe('DiscoveryPanel (position-first)', () => {
     const user = userEvent.setup();
     assessmentReply = 'disabled';
     renderPanel();
-    await user.click(await screen.findByRole('checkbox', { name: /Attacking midfielder/ }));
-    await user.type(screen.getByLabelText('Scouting brief (for the AI assessment)'), 'Creative forward for the half-spaces');
+    await pickPosition(user, /Attacking midfielder/);
+    await user.type(screen.getByLabelText('Scouting brief'), 'Creative forward for the half-spaces');
     await user.click(screen.getByRole('button', { name: 'Run AI assessment' }));
 
     expect(await screen.findByText('AI assessment is not enabled on this server.')).toBeInTheDocument();

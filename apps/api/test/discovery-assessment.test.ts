@@ -64,4 +64,20 @@ describe('discovery-based AI assessment API (fake runner)', () => {
     expect(last?.userId).toBe(alice.userId);
     expect(last?.input).toMatchObject({ brief: validBody.brief, discovery: { families: ['FW'] } });
   });
+
+  it('defaults the candidate limit to 3, forwards 5 when asked, and rejects any other value before a run', async () => {
+    const defaulted = await call(h, 'POST', '/api/scouting/discovery/assessments', { cookie: alice.cookie, body: validBody });
+    expect(defaulted.status).toBe(200);
+    expect(h.discoveryCalls.at(-1)?.input).toMatchObject({ candidateLimit: 3 });
+
+    const five = await call(h, 'POST', '/api/scouting/discovery/assessments', { cookie: alice.cookie, body: { ...validBody, candidateLimit: 5 } });
+    expect(five.status).toBe(200);
+    expect(h.discoveryCalls.at(-1)?.input).toMatchObject({ candidateLimit: 5 });
+
+    const before = h.discoveryCalls.length;
+    const four = await call(h, 'POST', '/api/scouting/discovery/assessments', { cookie: alice.cookie, body: { ...validBody, candidateLimit: 4 } });
+    expect(four.status).toBeGreaterThanOrEqual(400);
+    expect(four.status).toBeLessThan(500);
+    expect(h.discoveryCalls.length).toBe(before);
+  });
 });

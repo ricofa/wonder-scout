@@ -183,3 +183,40 @@ describe('candidate references in discovery tool calls (Prompt 25D, ScriptedMode
   });
 });
 
+
+describe('discovery assessment candidate limit (Prompt 25E)', () => {
+  it('describes 3 candidates when no limit is sent, and stores every discovered candidate', async () => {
+    const model = new ScriptedModel('scripted-discovery-limit-default', [
+      requestStatsForAllCandidates,
+      answerDiscoveryFromEvidence(),
+    ]);
+    const result = await runDiscoveryAssessment(depsFor(model), ctx(), requestFor('disc-limit-default'));
+
+    expect(result.status).toBe('validated');
+    expect(result.assessment?.candidates).toHaveLength(3);
+    // Discovery is never capped by the assessment limit: every candidate stays on the run.
+    expect((await listRunCandidates(handle.db, result.runId)).length).toBeGreaterThan(5);
+  });
+
+  it('describes exactly 5 candidates when 5 is requested', async () => {
+    const model = new ScriptedModel('scripted-discovery-limit-five', [
+      requestStatsForAllCandidates,
+      answerDiscoveryFromEvidence(),
+    ]);
+    const result = await runDiscoveryAssessment(
+      depsFor(model),
+      ctx(),
+      { ...requestFor('disc-limit-five'), candidateLimit: 5 },
+    );
+
+    expect(result.status).toBe('validated');
+    expect(result.assessment?.candidates).toHaveLength(5);
+  });
+
+  it('rejects a limit outside 3 or 5 before any run is created', async () => {
+    const model = new ScriptedModel('scripted-discovery-limit-bad', []);
+    await expect(
+      runDiscoveryAssessment(depsFor(model), ctx(), { ...requestFor('disc-limit-bad'), candidateLimit: 4 }),
+    ).rejects.toThrow();
+  });
+});

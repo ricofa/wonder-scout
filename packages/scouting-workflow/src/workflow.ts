@@ -484,9 +484,11 @@ async function executeDiscoveryAttempt(
       reasons: [{ code: 'missing_data', message: 'the engine returned no candidates to interpret' }],
     });
   }
-  // The Agent makes one tool call per candidate, so it describes at most the tool budget, in engine rank order. Every
-  // candidate stays stored on the run; only the described subset is assessed.
-  const candidates = stored.slice(0, MAX_TOOL_CALLS_PER_RUN);
+  // The Agent makes one tool call per candidate, so it describes at most the requested count (3 or 5, default 3) and never
+  // more than the tool budget, in engine rank order. Every candidate stays stored on the run; only the described subset
+  // is assessed.
+  const describedCount = Math.min(request.candidateLimit, MAX_TOOL_CALLS_PER_RUN);
+  const candidates = stored.slice(0, describedCount);
   // Discovery candidates carry no fit score; the database refuses one. Age comes from the stored coverage.
   const engineCandidates: EngineCandidate[] = candidates.map((c) => ({
     playerId: c.playerId,
