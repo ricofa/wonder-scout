@@ -5,7 +5,7 @@ import type { ScoutingContext } from '@wonderscout/scouting-service';
 import { LexicalMethodologyRetriever, loadKnowledgeBase } from '@wonderscout/rag';
 import { fileURLToPath } from 'node:url';
 import { createStdioMcpConnector, type McpConnector } from '../src/mcp-connector.js';
-import { runDiscoveryAssessment, type ScoutingWorkflowDeps } from '../src/workflow.js';
+import { discoveryEngineLimitations, runDiscoveryAssessment, type ScoutingWorkflowDeps } from '../src/workflow.js';
 import { extractToolInvocations } from '../src/tool-evidence.js';
 import { openDb, testDatabaseUrl } from './helpers.js';
 import {
@@ -98,7 +98,7 @@ describe('discovery-based AI assessment (ScriptedModel, synthetic fixture)', () 
     expect(candidates.every((c) => c.fitScore === null)).toBe(true);
   });
 
-  it('gives the Agent a discovery prompt with no role and only the minutes metric', async () => {
+  it('gives the Agent a discovery prompt with no role and position-selected, validated metrics only', async () => {
     const seen: string[] = [];
     const model = new ScriptedModel('scripted-discovery-prompt', [
       recording(requestStatsForAllCandidates, seen),
@@ -112,6 +112,54 @@ describe('discovery-based AI assessment (ScriptedModel, synthetic fixture)', () 
     expect(prompt).toContain('\\"mode\\":\\"discovery\\"');
     expect(prompt).not.toContain('advanced-playmaker');
     expect(prompt).not.toContain('fitScore');
+    // Each candidate carries its own list: minutes plus the validated measures for its family (Prompt 25E-C).
+    expect(prompt).toContain('\\"metricKeys\\":[\\"minutes\\"');
+    expect(prompt).toContain('\\"big_chances\\"');
+    expect(prompt).not.toContain('through_balls');
+    expect(prompt).not.toContain('big_chances_created');
+  });
+
+  it('refuses a claim for a metric outside the candidate family list', async () => {
+    const base = answerDiscoveryFromEvidence();
+    const withUnlistedClaim: ScriptStep = (request, options) => {
+      const parts = base(request, options) as { type: string; text?: string }[];
+      return parts.map((part) => {
+        if (part.type !== 'text' || part.text === undefined) return part;
+        const answer = JSON.parse(part.text) as { candidates: { claims: { metricKey: string; value: number }[] }[] };
+        for (const c of answer.candidates) c.claims.push({ metricKey: 'through_balls', value: 1 });
+        return { type: 'text', text: JSON.stringify(answer) };
+      }) as never;
+    };
+    const model = new ScriptedModel('scripted-discovery-unlisted', [requestStatsForAllCandidates, withUnlistedClaim]);
+    const result = await runDiscoveryAssessment(depsFor(model), ctx(), requestFor('disc-unlisted-1'));
+
+    expect(result.status).not.toBe('validated');
+  });
+
+  it('records the unvalidated-measures line before the Agent limitations in the stored assessment', async () => {
+    const model = new ScriptedModel('scripted-discovery-limitations', [
+      requestStatsForAllCandidates,
+      answerDiscoveryFromEvidence(),
+    ]);
+    const result = await runDiscoveryAssessment(depsFor(model), ctx(), requestFor('disc-limits-1'));
+
+    expect(result.status).toBe('validated');
+    // Order: population facts, then engine lines, then the Agent's own limitations (Prompt 25E-B composition).
+    const limitations = result.assessment?.limitations ?? [];
+    const engineLine = limitations.indexOf(
+      'Measures not yet validated against provider data (through balls and big chances created) were not requested.',
+    );
+    const agentLine = limitations.indexOf('Synthetic fixture data only; no real players are referenced.');
+    expect(engineLine).toBeGreaterThanOrEqual(0);
+    expect(engineLine).toBeLessThan(agentLine);
+  });
+
+  it('records the no-validated-measure line for goalkeepers and centre-backs', () => {
+    expect(discoveryEngineLimitations(['GK', 'DC', 'FW', 'Sub', null])).toEqual([
+      'Measures not yet validated against provider data (through balls and big chances created) were not requested.',
+      'No validated performance measure is available for centre-backs, so only minutes were retrieved for them.',
+      'No validated performance measure is available for goalkeepers, so only minutes were retrieved for them.',
+    ]);
   });
 
   it('makes no automatic retry when the Agent output is invalid', async () => {

@@ -50,9 +50,14 @@ export class ScriptedModel implements CompletionModel {
 export type WorkflowPrompt = {
   snapshotId: string;
   metricKeys: string[];
-  candidates: { playerId: string; rank: number; fitScore: number | null }[];
+  candidates: { playerId: string; rank: number; fitScore: number | null; metricKeys?: string[] }[];
   methodology: { chunkId: string; documentId: string; heading: string; text: string }[];
 };
+
+/** The metric keys one candidate's call must request: its own list for discovery (Prompt 25E-C), else the prompt-level list. */
+export function metricKeysOf(prompt: WorkflowPrompt, candidate?: { metricKeys?: string[] }): string[] {
+  return candidate?.metricKeys ?? prompt.metricKeys;
+}
 
 /** Reads the engine-produced prompt from the request history. */
 export function readPrompt(request: CompletionRequest): WorkflowPrompt {
@@ -85,7 +90,7 @@ function toolCall(toolName: string, input: JsonValue): AssistantContentPart {
 export const requestStatsForAllCandidates: ScriptStep = (request) => {
   const prompt = readPrompt(request);
   return prompt.candidates.map((c) =>
-    toolCall('get_player_stats', { playerId: c.playerId, snapshotId: prompt.snapshotId, metricKeys: prompt.metricKeys }),
+    toolCall('get_player_stats', { playerId: c.playerId, snapshotId: prompt.snapshotId, metricKeys: metricKeysOf(prompt, c) }),
   );
 };
 
@@ -93,7 +98,7 @@ export const requestStatsForAllCandidates: ScriptStep = (request) => {
 export const requestStatsByCandidateRef: ScriptStep = (request) => {
   const prompt = readPrompt(request);
   return prompt.candidates.map((c) =>
-    toolCall('get_player_stats', { playerId: `C${c.rank}`, snapshotId: prompt.snapshotId, metricKeys: prompt.metricKeys }),
+    toolCall('get_player_stats', { playerId: `C${c.rank}`, snapshotId: prompt.snapshotId, metricKeys: metricKeysOf(prompt, c) }),
   );
 };
 
@@ -101,7 +106,7 @@ export const requestStatsByCandidateRef: ScriptStep = (request) => {
 export function requestStatsForOutsider(playerId: string): ScriptStep {
   return (request) => {
     const prompt = readPrompt(request);
-    return [toolCall('get_player_stats', { playerId, snapshotId: prompt.snapshotId, metricKeys: prompt.metricKeys })];
+    return [toolCall('get_player_stats', { playerId, snapshotId: prompt.snapshotId, metricKeys: metricKeysOf(prompt, prompt.candidates[0]) })];
   };
 }
 
@@ -125,11 +130,12 @@ export function answerFromEvidence(options: AnswerOptions = {}): ScriptStep {
         .filter((i) => [c.playerId, `C${c.rank}`].includes((i.input as { playerId?: unknown }).playerId as string))
         .map((i) => parsePlayerStatsResult(i.resultText))
         .find((r) => r !== undefined);
-      const observed = (reading?.metrics ?? []).filter((m) => m.observed && m.value !== null && prompt.metricKeys.includes(m.key));
+      const keys = metricKeysOf(prompt, c);
+      const observed = (reading?.metrics ?? []).filter((m) => m.observed && m.value !== null && keys.includes(m.key));
       if (observed.length === 0 && !options.fabricateWithoutEvidence) return [];
       const claims =
         observed.length === 0
-          ? [{ metricKey: prompt.metricKeys[0] ?? 'minutes_played', value: 1 }]
+          ? [{ metricKey: keys[0] ?? 'minutes_played', value: 1 }]
           : observed.map((m) => ({ metricKey: m.key, value: (m.value as number) + (options.shiftValue ?? 0) }));
       return [{ playerId: c.playerId, summary: 'Synthetic candidate reviewed against tool evidence.', claims }];
     });
@@ -167,7 +173,8 @@ export function answerDiscoveryFromEvidence(options: DiscoveryAnswerOptions = {}
         .filter((i) => [c.playerId, `C${c.rank}`].includes((i.input as { playerId?: unknown }).playerId as string))
         .map((i) => parsePlayerStatsResult(i.resultText))
         .find((r) => r !== undefined);
-      const observed = (reading?.metrics ?? []).filter((m) => m.observed && m.value !== null && prompt.metricKeys.includes(m.key));
+      const keys = metricKeysOf(prompt, c);
+      const observed = (reading?.metrics ?? []).filter((m) => m.observed && m.value !== null && keys.includes(m.key));
       if (observed.length === 0) return [];
       const claims = observed.map((m) => ({ metricKey: m.key, value: (m.value as number) + (options.shiftValue ?? 0) }));
       return [{ playerId: c.playerId, summary: options.summary ?? 'Candidate described from the minutes recorded in the fixture.', claims }];

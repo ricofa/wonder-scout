@@ -52,7 +52,8 @@ them and it did not score them. Your job is to describe each candidate using evi
 
 Rules:
 - Call get_player_stats EXACTLY ONCE for each candidate listed under "candidates". Pass that candidate's "candidateRef"
-  (for example "C1") as the playerId argument, the "snapshotId" from the request, and the "metricKeys" from the request.
+  (for example "C1") as the playerId argument, the "snapshotId" from the request, and the "metricKeys" listed for that
+  candidate. Each candidate has its own "metricKeys", chosen by its position; do not request a metric that is not listed.
   Do not call any other tool. In your answer, "playerId" is that candidate's full "playerId" exactly as listed.
 - Every number in your answer must be copied exactly from a get_player_stats result. Never compute, round, estimate
   or convert a number.
@@ -63,6 +64,8 @@ Rules:
 - Do not rank, order, score, grade or recommend. Do not use words such as "best", "top", "fit", "suitable", "better",
   "worse", "highest", "lowest", "most" or "than". Do not state a tactical role, a tactical fit or a judgement of quality.
 - Describe only the position, the minutes and the age the tool results and the request contain.
+- Make each summary about that candidate alone. Name the measures you observed for that candidate, in words, and say
+  which requested measures were not observed. Do not describe a measure you did not receive.
 - Do not add players, do not change the order, and do not invent scores or statuses.
 - If a tool call fails or a metric is not observed, leave that metric out and say so in "limitations".
 - If no candidate has usable tool evidence, return verdict "insufficient_evidence" and an empty "candidates" array.
@@ -151,6 +154,8 @@ export type PromptDiscoveryCandidate = {
   rank: number;
   /** Short reference for tool calls (Prompt 25D), resolved to playerId before the MCP server is called. */
   candidateRef: string;
+  /** The metric keys this candidate's get_player_stats call must request (Prompt 25E-C). */
+  metricKeys: readonly string[];
 };
 
 /** Builds the discovery Agent prompt from the stored discovery candidates. Holds no statistics: the tools supply them. */
@@ -159,7 +164,6 @@ export function buildDiscoveryAgentPrompt(input: {
   snapshotId: string;
   season: string;
   families: readonly string[];
-  metricKeys: readonly string[];
   candidates: readonly PromptDiscoveryCandidate[];
   methodology: readonly PromptMethodology[];
 }): string {
@@ -169,7 +173,6 @@ export function buildDiscoveryAgentPrompt(input: {
     snapshotId: input.snapshotId,
     season: input.season,
     families: input.families,
-    metricKeys: input.metricKeys,
     candidates: input.candidates,
     methodology: input.methodology,
   });

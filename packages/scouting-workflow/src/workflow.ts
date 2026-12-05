@@ -42,7 +42,13 @@ import {
   type VerifiedAssessment,
   type WorkflowRequest,
 } from './contracts.js';
-import type { PopulationFacts } from '@wonderscout/shared';
+import {
+  discoveryMetricKeysFor,
+  familyOfExactLabel,
+  POSITION_METRIC_KEYS,
+  type NinePositionFamily,
+  type PopulationFacts,
+} from '@wonderscout/shared';
 import { WorkflowError, type WorkflowErrorCode } from './errors.js';
 import type { McpConnection, McpConnector } from './mcp-connector.js';
 import {
@@ -211,8 +217,18 @@ async function withWorkflowSpan(
 /** Ids of the `scouting.workflow` span. The Agent run is parented to it explicitly, so one attempt is one trace. */
 type TraceParent = { traceId: string; spanId: string };
 
-/** Metric keys a discovery Agent may cite. Discovery never reads a role metric. */
-const DISCOVERY_METRIC_KEYS: readonly string[] = ['minutes'];
+/**
+ * Methodology a discovery Agent may read (Prompt 25E-C): how to read position-based evidence and the metric definitions.
+ * Role documents and the role-fit (tactical scoring) methodology are excluded, so discovery never retrieves fit scoring.
+ */
+const DISCOVERY_METHODOLOGY_DOCUMENTS: readonly string[] = ['metric-glossary', 'evidence-confidence-rules', 'season-coverage-limitations'];
+
+/** Engine-recorded note on measures that the OpenPlay data has but that are not validated, so they were never requested. */
+const UNVALIDATED_MEASURES_LINE =
+  'Measures not yet validated against provider data (through balls and big chances created) were not requested.';
+
+/** Engine-recorded note for a position family that has no validated performance measure. */
+const NO_VALIDATED_MEASURE_NOUN: Partial<Record<NinePositionFamily, string>> = { GK: 'goalkeeper', CB: 'centre-back' };
 
 async function runDiscoveryWorkflow(
   deps: ScoutingWorkflowDeps,
@@ -495,18 +511,25 @@ async function executeDiscoveryAttempt(
   const describedCount = Math.min(request.candidateLimit, MAX_TOOL_CALLS_PER_RUN);
   const candidates = stored.slice(0, describedCount);
   // Discovery candidates carry no fit score; the database refuses one. Age comes from the stored coverage.
+  // Each candidate gets the validated measures for its own position family (Prompt 25E-C). The validator then refuses
+  // any claim outside that candidate's list.
+  const metricKeysByPlayer = new Map(
+    candidates.map((c) => [c.playerId, discoveryMetricKeysFor(familyOfExactLabel(positionOf(c.coverage)))]),
+  );
   const engineCandidates: EngineCandidate[] = candidates.map((c) => ({
     playerId: c.playerId,
     rank: c.rank,
     fitScore: null,
-    allowedMetricKeys: new Set<string>(DISCOVERY_METRIC_KEYS),
+    allowedMetricKeys: new Set<string>(metricKeysByPlayer.get(c.playerId) ?? []),
     age: discoveryAgeOf(c.coverage),
   }));
+  const requestedKeys = [...new Set([...metricKeysByPlayer.values()].flat())].sort();
+  const engineLimitations = discoveryEngineLimitations(candidates.map((c) => positionOf(c.coverage)));
 
   throwIfCancelled(signal);
   if (writer.lease.lost()) return lostLease(writer, persisted);
   const passages = await traced(deps, 'scouting.retrieval', { 'rag.top_k': RAG_TOP_K }, () =>
-    retrieveDiscoveryMethodology(deps, request, DISCOVERY_METRIC_KEYS),
+    retrieveDiscoveryMethodology(deps, request, requestedKeys),
   );
   const requestedKbVersion = deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION;
   setActiveAttributes({
@@ -539,8 +562,12 @@ async function executeDiscoveryAttempt(
     snapshotId: request.discovery.snapshotId,
     season: request.discovery.season,
     families: request.discovery.families,
-    metricKeys: DISCOVERY_METRIC_KEYS,
-    candidates: engineCandidates.map((c) => ({ playerId: c.playerId, rank: c.rank, candidateRef: candidateRefFor(c.rank) })),
+    candidates: engineCandidates.map((c) => ({
+      playerId: c.playerId,
+      rank: c.rank,
+      candidateRef: candidateRefFor(c.rank),
+      metricKeys: metricKeysByPlayer.get(c.playerId) ?? [],
+    })),
     methodology: passages.map(toPromptPassage),
   });
   return assessWithAgent(deps, writer, persisted, {
@@ -553,6 +580,7 @@ async function executeDiscoveryAttempt(
     signal,
     parent,
     population,
+    engineLimitations,
   });
 }
 
@@ -564,10 +592,12 @@ async function retrieveDiscoveryMethodology(
   try {
     return await deps.methodology.retrieve({
       // Families and metric keys describe the lookup. No role: discovery is position-first. The brief is only a query term.
-      query: `${request.discovery.families.join(' ')}. ${metricKeys.join(' ')}. ${request.brief}`,
+      // "minutes" and "limitations" keep the query matching the evidence-reading documents for every position.
+      query: `${request.discovery.families.join(' ')}. minutes limitations ${metricKeys.join(' ')}. ${request.brief}`,
       season: request.discovery.season,
       knowledgeBaseVersion: deps.knowledgeBaseVersion ?? KNOWLEDGE_BASE_VERSION,
       topK: RAG_TOP_K,
+      documentIds: DISCOVERY_METHODOLOGY_DOCUMENTS,
     });
   } catch (error) {
     if (error instanceof RagUnavailableError) {
@@ -608,6 +638,8 @@ type AgentStep = {
   engineCandidates: EngineCandidate[];
   /** Engine facts about the whole discovered population, checked against the Agent's limitations. Discovery only. */
   population?: PopulationFacts;
+  /** Engine-recorded limitations for this assessment, placed before the Agent's own. Discovery only. */
+  engineLimitations?: readonly string[];
   methodology: RagPassage[];
   /** The knowledge base version every passage was verified against; persisted with the assessment. */
   knowledgeBaseVersion: string;
@@ -695,6 +727,7 @@ async function assessWithAgent(
         invocations: extractToolInvocations(outcome.messages ?? []),
         methodology: step.methodology.map(toMethodologySource),
         ...(step.population === undefined ? {} : { population: step.population }),
+        ...(step.engineLimitations === undefined ? {} : { engineLimitations: step.engineLimitations }),
       }),
     );
     if (!validation.ok) {
@@ -1123,6 +1156,28 @@ function parseDiscoveryRequest(input: unknown): DiscoveryAssessmentRequest {
 }
 
 /** The engine's age for a discovery candidate, read from its stored coverage. Undefined when absent. */
+function positionOf(coverage: unknown): string | null {
+  if (typeof coverage !== 'object' || coverage === null) return null;
+  const position = (coverage as { position?: unknown }).position;
+  return typeof position === 'string' ? position : null;
+}
+
+/** Engine-recorded limitations for one discovery assessment: the unvalidated measures, and any family with none validated. */
+export function discoveryEngineLimitations(positions: readonly (string | null)[]): string[] {
+  const lines = [UNVALIDATED_MEASURES_LINE];
+  const nouns = new Set<string>();
+  for (const position of positions) {
+    const family = familyOfExactLabel(position ?? '');
+    if (family !== null && POSITION_METRIC_KEYS[family].length === 0) {
+      nouns.add(NO_VALIDATED_MEASURE_NOUN[family] ?? family);
+    }
+  }
+  for (const noun of [...nouns].sort()) {
+    lines.push(`No validated performance measure is available for ${noun}s, so only minutes were retrieved for them.`);
+  }
+  return lines;
+}
+
 function discoveryAgeOf(coverage: unknown): number | undefined {
   if (typeof coverage !== 'object' || coverage === null) return undefined;
   const age = (coverage as { age?: unknown }).age;

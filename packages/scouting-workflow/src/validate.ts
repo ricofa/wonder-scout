@@ -61,12 +61,15 @@ export function validateAgentAssessment(input: {
   methodology: readonly MethodologySource[];
   /** Engine facts about the whole discovered population. Absent for tactical runs. */
   population?: PopulationFacts;
+  /** Limitations the engine records for this assessment (for example, measures that were not requested). Discovery only. */
+  engineLimitations?: readonly string[];
 }): ValidationResult {
   const { assessment } = input;
   const reasons: AbstentionReason[] = [];
   const byId = new Map(input.engineCandidates.map((c) => [c.playerId, c]));
   const population = input.population ?? NO_POPULATION_FACTS;
   const populationDobGap = hasDobGap(population);
+  const engineLines = input.engineLimitations ?? [];
 
   // Methodology citations: every cited chunk must be one this run retrieved; a candidates verdict must cite some.
   const retrieved = new Map(input.methodology.map((m) => [m.chunkId, m]));
@@ -85,7 +88,7 @@ export function validateAgentAssessment(input: {
 
   if (assessment.verdict === 'insufficient_evidence') {
     if (reasons.length > 0) return { ok: false, reasons };
-    const limitations = composeLimitations(population, [], assessment.limitations, populationDobGap);
+    const limitations = composeLimitations(population, engineLines, assessment.limitations, populationDobGap);
     return {
       ok: true,
       assessment: {
@@ -189,7 +192,7 @@ export function validateAgentAssessment(input: {
       candidates: verified,
       limitations: composeLimitations(
         population,
-        derivedLimitations(knownNormalizations, ages),
+        [...engineLines, ...derivedLimitations(knownNormalizations, ages)],
         assessment.limitations,
         populationDobGap && everyCandidateHasAge,
       ),

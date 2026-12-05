@@ -13,6 +13,8 @@ export type RagQuery = {
   topK: number;
   /** Passages scoring below this are dropped, so an unrelated query returns nothing instead of the nearest chunks. */
   minScore?: number;
+  /** Restricts passages to these document ids (Prompt 25E-C). Omit for no document restriction. */
+  documentIds?: readonly string[];
 };
 
 export type RagPassage = {
@@ -77,12 +79,14 @@ export function chunkMetadata(chunk: KnowledgeChunk): ChunkMetadata {
 
 /**
  * The single eligibility rule, applied after every backend search (so a backend cannot widen it):
- * active, same knowledge base version, same season, and either shared methodology or the requested role.
+ * active, same knowledge base version, same season, within the requested documents if any, and either shared
+ * methodology or the requested role.
  */
 export function passageAllowed(meta: ChunkMetadata, query: RagQuery): boolean {
   if (meta.status !== 'active') return false;
   if (meta.knowledgeBaseVersion !== query.knowledgeBaseVersion) return false;
   if (meta.season !== query.season) return false;
+  if (query.documentIds !== undefined && !query.documentIds.includes(meta.documentId)) return false;
   const shared = meta.roleId === '';
   if (shared) return true;
   return query.roleId !== undefined && meta.roleId === query.roleId;
